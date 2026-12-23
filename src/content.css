@@ -219,6 +219,16 @@ html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem:hover {
   display: none !important;
 }
 
+/* Hide YouTube's native dark expanding circle bezel (shown on Space / K play-pause) */
+.html5-video-player.yt-lg-active .ytp-bezel,
+.html5-video-player.yt-lg-active .ytp-bezel-icon {
+  display: none !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  animation: none !important;
+  pointer-events: none !important;
+}
+
 /* Miniplayer mode:
    - Hide bottom watch-page canvas completely (prevents frozen old bottom pills)
    - Hide YouTube's overlapping native center Play/Prev/Next buttons & tooltips
@@ -361,15 +371,11 @@ html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem:hover {
   filter: none !important;
   text-shadow: none !important;
   box-shadow: none !important;
-  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.14s ease !important;
+  transition: background-color 0.14s ease !important;
 }
 
 .yt-lg-center-btn:hover {
   background-color: rgba(255, 255, 255, 0.14) !important;
-}
-
-.yt-lg-center-btn:active {
-  transform: scale(0.92) !important;
 }
 
 .yt-lg-center-btn.yt-lg-center-play {

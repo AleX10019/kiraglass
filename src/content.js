@@ -289,6 +289,20 @@
       this.lastPopupGeometrySig = '';
       this.lastContextGeometrySig = '';
 
+      // Cursor-reactive Fresnel light & iOS 27 per-pill spring bounce state
+      this.pointer = {
+        targetX: -9999,
+        targetY: -9999,
+        x: -9999,
+        y: -9999,
+        targetActive: 0,
+        active: 0,
+        initialized: false
+      };
+      this.pillSprings = new Map(); // DOM pill el -> { scale, vel, target, pressed, pulse }
+      this.pressedPillEl = null;
+      this.lastStepMs = 0;
+
       this.init();
     }
 
@@ -366,14 +380,28 @@
       this.resizeObserver.observe(this.chromeBottom);
       this.resizeObserver.observe(this.chromeControls);
 
-      // Pointer hover tracking inside controls (for smooth volume slider CSS transition)
-      this.onPointerEnter = () => {
+      // Pointer hover tracking inside controls + global smooth cursor for Fresnel specular
+      const updatePointerPos = (e) => {
+        if (!e || typeof e.clientX !== 'number') return;
+        this.pointer.targetX = e.clientX;
+        this.pointer.targetY = e.clientY;
+        this.pointer.targetActive = 1;
+        if (!this.pointer.initialized) {
+          this.pointer.x = e.clientX;
+          this.pointer.y = e.clientY;
+          this.pointer.initialized = true;
+        }
+      };
+
+      this.onPointerEnter = (e) => {
         this.isPointerOverControls = true;
+        updatePointerPos(e);
         this.markDirty(20);
         this.ensureLoop();
       };
-      this.onPointerMove = () => {
+      this.onPointerMove = (e) => {
         this.isPointerOverControls = true;
+        updatePointerPos(e);
         this.markDirty(12);
         this.ensureLoop();
       };
@@ -386,15 +414,60 @@
       this.chromeBottom.addEventListener('pointermove', this.onPointerMove, { passive: true });
       this.chromeBottom.addEventListener('pointerleave', this.onPointerLeave, { passive: true });
 
-      this.onPlayerInteract = () => {
-        this.markDirty(12);
+      this.onPlayerPointerMove = (e) => {
+        updatePointerPos(e);
+        this.markDirty(10);
+        this.ensureLoop();
+      };
+      this.onPlayerPointerLeave = () => {
+        this.pointer.targetActive = 0;
+        this.markDirty(24);
+        this.ensureLoop();
+      };
+      this.onPlayerInteract = (e) => {
+        updatePointerPos(e);
+        this.markDirty(14);
         this.ensureLoop();
       };
       this.playerEl.addEventListener('pointerdown', this.onPlayerInteract, { passive: true });
       this.playerEl.addEventListener('click', this.onPlayerInteract, { passive: true });
-      this.playerEl.addEventListener('pointerenter', this.onPlayerInteract, { passive: true });
-      this.playerEl.addEventListener('pointermove', this.onPlayerInteract, { passive: true });
-      this.playerEl.addEventListener('pointerleave', this.onPlayerInteract, { passive: true });
+      this.playerEl.addEventListener('pointerenter', this.onPlayerPointerMove, { passive: true });
+      this.playerEl.addEventListener('pointermove', this.onPlayerPointerMove, { passive: true });
+      this.playerEl.addEventListener('pointerleave', this.onPlayerPointerLeave, { passive: true });
+
+      // iOS 27 whole-pill spring bounce on pointerdown / pointerup (capture phase catches all buttons)
+      this.onPillPointerDown = (e) => {
+        if (!currentSettings.enabled || e.button !== 0) return;
+        updatePointerPos(e);
+        const pillEl = this.findPillElementForTarget(e.target);
+        if (!pillEl) return;
+        const sp = this.getOrCreateSpring(pillEl);
+        sp.pressed = true;
+        sp.target = 0.935;
+        sp.vel = Math.min(sp.vel, -0.85);
+        sp.pulse = Math.max(sp.pulse, 0.45);
+        this.pressedPillEl = pillEl;
+        this.markDirty(36);
+        this.ensureLoop();
+      };
+      this.onPillPointerUp = (e) => {
+        if (!this.pressedPillEl) return;
+        const sp = this.pillSprings.get(this.pressedPillEl);
+        if (sp) {
+          sp.pressed = false;
+          sp.target = 1.0;
+          if (e.type === 'pointerup') {
+            sp.vel = Math.max(sp.vel, 2.65);
+            sp.pulse = 1.0;
+          }
+        }
+        this.pressedPillEl = null;
+        this.markDirty(48);
+        this.ensureLoop();
+      };
+      this.playerEl.addEventListener('pointerdown', this.onPillPointerDown, true);
+      window.addEventListener('pointerup', this.onPillPointerUp, { passive: true });
+      window.addEventListener('pointercancel', this.onPillPointerUp, { passive: true });
 
       // When center Play/Pause + Seek mode is active, disable clicking anywhere on the bare
       // video surface so only the center Liquid Glass buttons trigger Play/Pause/Seek.
@@ -728,6 +801,7 @@
                     borderRadius: rad
                   }
                 ],
+                pointer: this.pointer,
                 settings: currentSettings
               });
             }
@@ -783,6 +857,7 @@
                     borderRadius: rad
                   }
                 ],
+                pointer: this.pointer,
                 settings: currentSettings
               });
             }
@@ -1108,6 +1183,7 @@
           : Math.min(finalW, finalH) * 0.5;
 
         pills.push({
+          el,
           left: left - pad,
           top: top - pad,
           width: finalW,
@@ -1401,6 +1477,132 @@
       this.renderFrame(false);
     };
 
+    findPillElementForTarget(target) {
+      if (!target || typeof target.closest !== 'function') return null;
+      // Do not bounce the whole bar when typing inside a text input (e.g. Danmaku comment input)
+      if (target.closest('input, textarea')) return null;
+      const centerBtn = target.closest('.yt-lg-center-btn');
+      if (centerBtn) return centerBtn;
+      const pill = target.closest('[data-yt-lg-pill="1"]');
+      if (pill && !pill.classList.contains('ytp-popup') && !pill.classList.contains('ytp-contextmenu')) {
+        return pill;
+      }
+      return null;
+    }
+
+    getOrCreateSpring(el) {
+      let sp = this.pillSprings.get(el);
+      if (!sp) {
+        sp = { scale: 1, vel: 0, target: 1, pressed: false, pulse: 0 };
+        this.pillSprings.set(el, sp);
+      }
+      return sp;
+    }
+
+    clearSpringTransforms() {
+      for (const el of this.pillSprings.keys()) {
+        if (el && el.isConnected) {
+          el.style.transform = '';
+          el.style.transformOrigin = '';
+        }
+      }
+    }
+
+    stepPhysics(nowMs) {
+      const dt = this.lastStepMs > 0
+        ? Math.min(0.033, Math.max(0.001, (nowMs - this.lastStepMs) / 1000))
+        : 0.016;
+      this.lastStepMs = nowMs;
+
+      let activeAnim = false;
+
+      // 1. Smooth cursor tracking for Fresnel specular highlight
+      const ptr = this.pointer;
+      if (ptr.initialized) {
+        const prevX = ptr.x;
+        const prevY = ptr.y;
+        const prevA = ptr.active;
+        const kPos = 1 - Math.exp(-24 * dt);
+        const kVis = 1 - Math.exp(-10 * dt);
+        ptr.x += (ptr.targetX - ptr.x) * kPos;
+        ptr.y += (ptr.targetY - ptr.y) * kPos;
+        ptr.active += (ptr.targetActive - ptr.active) * kVis;
+        if (ptr.active < 0.002 && ptr.targetActive === 0) ptr.active = 0;
+        if (
+          Math.abs(ptr.x - prevX) > 0.15 ||
+          Math.abs(ptr.y - prevY) > 0.15 ||
+          Math.abs(ptr.active - prevA) > 0.002
+        ) {
+          activeAnim = true;
+        }
+      }
+
+      // 2. Damped harmonic spring physics per clicked pill (smooth iOS 27 liquid bounce)
+      const STIFFNESS = 340;
+      const DAMPING = 18.5;
+      for (const [el, sp] of this.pillSprings.entries()) {
+        if (!el || !el.isConnected) {
+          this.pillSprings.delete(el);
+          continue;
+        }
+        const force = -STIFFNESS * (sp.scale - sp.target) - DAMPING * sp.vel;
+        sp.vel += force * dt;
+        sp.scale += sp.vel * dt;
+        sp.scale = Math.max(0.84, Math.min(1.22, sp.scale));
+        if (!sp.pressed) {
+          sp.pulse *= Math.exp(-7.5 * dt);
+          if (sp.pulse < 0.004) sp.pulse = 0;
+        }
+
+        const settled =
+          !sp.pressed &&
+          Math.abs(sp.scale - 1.0) < 0.0007 &&
+          Math.abs(sp.vel) < 0.003 &&
+          sp.pulse < 0.004;
+        if (settled) {
+          el.style.transform = '';
+          el.style.transformOrigin = '';
+          this.pillSprings.delete(el);
+        } else {
+          activeAnim = true;
+        }
+      }
+
+      return activeAnim;
+    }
+
+    applySpringToPill(pill) {
+      const el = pill && pill.el;
+      if (!el) return;
+      const sp = this.pillSprings.get(el);
+      if (!sp) return;
+
+      const delta = sp.scale - 1.0;
+      const aspect = pill.width / Math.max(1, pill.height);
+      // Wide grouped capsules swell softly in width and cleanly in height; circles scale isotropically
+      const xGain = aspect > 1.6 ? Math.max(0.32, 1.35 / aspect) : 1.0;
+      const yGain = 1.0;
+      const sX = 1.0 + delta * xGain;
+      const sY = 1.0 + delta * yGain;
+
+      const cx = pill.left + pill.width * 0.5;
+      const cy = pill.top + pill.height * 0.5;
+      const elRect = el.getBoundingClientRect();
+      const origX = cx - elRect.left;
+      const origY = cy - elRect.top;
+      const newW = pill.width * sX;
+      const newH = pill.height * sY;
+      pill.left = cx - newW * 0.5;
+      pill.top = cy - newH * 0.5;
+      pill.width = newW;
+      pill.height = newH;
+      pill.borderRadius = Math.min(newW, newH) * 0.5;
+      pill.clickPulse = Math.min(1.0, sp.pulse + Math.max(0, delta) * 3.5);
+
+      el.style.transformOrigin = `${origX.toFixed(1)}px ${origY.toFixed(1)}px`;
+      el.style.transform = `scale(${sX.toFixed(4)}, ${sY.toFixed(4)})`;
+    }
+
     renderFrame(isSyncPrePaint = false) {
       if (this.disposed || !currentSettings.enabled || !this.renderer) return;
 
@@ -1410,6 +1612,8 @@
       }
 
       if (this.renderer.isContextLost()) return;
+
+      const physicsActive = this.stepPhysics(performance.now());
 
       const isMiniplayer = this.isMiniplayerActive();
       this.playerEl.classList.toggle('yt-lg-miniplayer', isMiniplayer);
@@ -1424,6 +1628,8 @@
 
       if (controlsHidden && !hasOpenPopup) {
         // Controls and all popups are invisible — idle with 0 GPU usage
+        this.clearSpringTransforms();
+        this.pillSprings.clear();
         if (isMiniplayer) {
           this.playerEl.classList.add('yt-lg-center-hidden');
         }
@@ -1441,12 +1647,12 @@
       const videoChanged = Math.abs(videoTime - this.lastVideoTime) > 1e-4;
       const videoRect = getPaintedVideoRect(video);
       const dpr = Math.min(currentSettings.maxDpr, window.devicePixelRatio || 1);
-      const MARGIN_PX = 16;
+      const MARGIN_PX = 24;
 
-      let anyGeomChanged = false;
+      let anyGeomChanged = physicsActive;
 
       // Render Settings & Right-Click Context Menu Liquid Glass popups (even if bottom controls autohid!)
-      const popupActive = this.renderPopups(openPopups, video, videoRect, dpr, isPlaying, videoChanged);
+      const popupActive = this.renderPopups(openPopups, video, videoRect, dpr, isPlaying, videoChanged || physicsActive);
       if (popupActive) anyGeomChanged = true;
 
       if (controlsHidden) {
@@ -1480,7 +1686,13 @@
         if (this.centerRenderer) this.centerRenderer.clear();
       }
 
+      // Temporarily clear DOM spring transforms before measuring base rects so there is zero double-scaling
+      this.clearSpringTransforms();
+
       const pillsViewport = isMiniplayer ? [] : this.collectPills();
+      for (let i = 0; i < pillsViewport.length; i++) {
+        this.applySpringToPill(pillsViewport[i]);
+      }
 
       // 1. Render bottom control bar Liquid Glass pills
       if (pillsViewport.length === 0) {
@@ -1506,7 +1718,7 @@
 
           const geomChanged = geomSig !== this.lastGeometrySig;
           if (geomChanged) anyGeomChanged = true;
-          const shouldRender = isPlaying || videoChanged || geomChanged || this.dirtyFrames > 0;
+          const shouldRender = isPlaying || videoChanged || geomChanged || physicsActive || this.dirtyFrames > 0;
 
           if (shouldRender) {
             if (geomChanged) {
@@ -1537,7 +1749,8 @@
                 y: p.top - canvasViewportTop,
                 width: p.width,
                 height: p.height,
-                borderRadius: p.borderRadius
+                borderRadius: p.borderRadius,
+                clickPulse: p.clickPulse || 0
               }));
 
               this.renderer.resize(canvasWidthCss, canvasHeightCss, dpr, currentSettings.blurDownscale);
@@ -1551,6 +1764,7 @@
                 },
                 videoRect,
                 pills: pillsLocal,
+                pointer: this.pointer,
                 settings: currentSettings
               });
             }
@@ -1576,13 +1790,16 @@
           if (r.width < 12 || r.height < 12) continue;
           const w = Math.max(12, r.width + pad * 2);
           const h = Math.max(12, r.height + pad * 2);
-          centerPills.push({
+          const pill = {
+            el: btn,
             left: r.left - pad,
             top: r.top - pad,
             width: w,
             height: h,
             borderRadius: Math.min(w, h) * 0.5
-          });
+          };
+          this.applySpringToPill(pill);
+          centerPills.push(pill);
         }
 
         const cUnion = unionRects(centerPills);
@@ -1602,7 +1819,7 @@
 
           const cGeomChanged = cSig !== this.lastCenterGeometrySig;
           if (cGeomChanged) anyGeomChanged = true;
-          const shouldRenderCenter = isPlaying || videoChanged || cGeomChanged || this.dirtyFrames > 0;
+          const shouldRenderCenter = isPlaying || videoChanged || cGeomChanged || physicsActive || this.dirtyFrames > 0;
 
           if (shouldRenderCenter) {
             if (cGeomChanged) {
@@ -1619,7 +1836,8 @@
                 y: p.top - cTop,
                 width: p.width,
                 height: p.height,
-                borderRadius: p.borderRadius
+                borderRadius: p.borderRadius,
+                clickPulse: p.clickPulse || 0
               }));
 
               this.centerRenderer.resize(cW, cH, dpr, currentSettings.blurDownscale);
@@ -1628,6 +1846,7 @@
                 canvasRect: { left: cLeft, top: cTop, width: cW, height: cH },
                 videoRect,
                 pills: localCenterPills,
+                pointer: this.pointer,
                 settings: currentSettings
               });
             }
@@ -1674,10 +1893,23 @@
       if (this.onPlayerInteract) {
         this.playerEl.removeEventListener('pointerdown', this.onPlayerInteract);
         this.playerEl.removeEventListener('click', this.onPlayerInteract);
-        this.playerEl.removeEventListener('pointerenter', this.onPlayerInteract);
-        this.playerEl.removeEventListener('pointermove', this.onPlayerInteract);
-        this.playerEl.removeEventListener('pointerleave', this.onPlayerInteract);
       }
+      if (this.onPlayerPointerMove) {
+        this.playerEl.removeEventListener('pointerenter', this.onPlayerPointerMove);
+        this.playerEl.removeEventListener('pointermove', this.onPlayerPointerMove);
+      }
+      if (this.onPlayerPointerLeave) {
+        this.playerEl.removeEventListener('pointerleave', this.onPlayerPointerLeave);
+      }
+      if (this.onPillPointerDown) {
+        this.playerEl.removeEventListener('pointerdown', this.onPillPointerDown, true);
+      }
+      if (this.onPillPointerUp) {
+        window.removeEventListener('pointerup', this.onPillPointerUp);
+        window.removeEventListener('pointercancel', this.onPillPointerUp);
+      }
+      this.clearSpringTransforms();
+      this.pillSprings.clear();
 
       if (this.onVideoSurfaceBlock) {
         this.playerEl.removeEventListener('click', this.onVideoSurfaceBlock, true);

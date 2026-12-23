@@ -156,6 +156,9 @@ uniform float u_tintOpacity;
 uniform float u_saturation;
 uniform float u_brightness;
 uniform float u_shadowOpacity;
+uniform vec2 u_pointerCanvasPx;
+uniform float u_pointerActive;
+uniform float u_clickPulse;
 
 // Signed distance to a rounded rectangle centered at origin.
 float sdRoundBox(vec2 p, vec2 halfSize, float r) {
@@ -283,22 +286,56 @@ void main() {
     // Subtle glass tint for contrast over bright video scenes
     color = mix(color, u_tintColor, u_tintOpacity);
 
-    // iOS 26 directional Fresnel / specular bevel catchlight along the rounded rim
-    if (u_specularIntensity > 0.001) {
-      float rimWidth = max(1.1, 1.65 * u_dpr);
-      float rimBand = exp(-distIn / rimWidth);
-      float innerSheen = exp(-distIn / max(4.0, 9.0 * u_dpr)) * 0.12;
+    // iOS 26/27 directional Fresnel + Cursor-reactive Specular + Click Pulse catchlight
+    float rimWidth = max(1.1, 1.7 * u_dpr);
+    float rimBand = exp(-distIn / rimWidth);
+    float innerSheen = exp(-distIn / max(4.0, 9.5 * u_dpr));
+    float hairline = smoothstep(max(1.5, 2.2 * u_dpr), 0.0, distIn);
 
+    if (u_specularIntensity > 0.001) {
       vec2 lightDir = normalize(vec2(-0.48, -0.88));
       float dTop = max(0.0, dot(n, lightDir));
       float dBot = max(0.0, dot(n, -lightDir));
       float topSpec = (dTop > 0.0) ? pow(dTop, 1.5) : 0.0;
       float botSpec = ((dBot > 0.0) ? pow(dBot, 2.2) : 0.0) * 0.52;
-      float rim = (0.16 + 0.84 * (topSpec + botSpec)) * rimBand + innerSheen * (0.35 + 0.65 * topSpec);
+      float rim = (0.16 + 0.84 * (topSpec + botSpec)) * rimBand + innerSheen * 0.12 * (0.35 + 0.65 * topSpec);
+      color += vec3(1.0) * (rim + hairline * 0.22) * u_specularIntensity;
+    }
 
-      // Subtle crisp outer hairline edge
-      float hairline = smoothstep(max(1.5, 2.2 * u_dpr), 0.0, distIn) * 0.22;
-      color += vec3(1.0) * (rim + hairline) * u_specularIntensity;
+    // Cursor-reactive Fresnel catchlight gliding smoothly along the glass bevel
+    if (u_pointerActive > 0.001) {
+      vec2 fragCanvasPx = u_pillTopLeft + v_localPx;
+      vec2 toCursor = u_pointerCanvasPx - fragCanvasPx;
+      float distCursor = length(toCursor);
+      vec2 cursorDir = (distCursor > 1e-3) ? (toCursor / distCursor) : vec2(0.0, -1.0);
+
+      float pillMinor = min(u_pillSize.x, u_pillSize.y);
+      float cursorRadius = max(62.0 * u_dpr, pillMinor * 2.35);
+      float dNorm = distCursor / cursorRadius;
+      float dHot = distCursor / (cursorRadius * 0.44);
+      float prox = (dNorm > 1e-4) ? exp(-pow(dNorm, 1.5)) : 1.0;
+      float hot = (dHot > 1e-4) ? exp(-pow(dHot, 1.75)) : 1.0;
+
+      float faceCur = max(0.0, dot(n, cursorDir));
+      float oppCur = max(0.0, dot(n, -cursorDir));
+      float facePow = (faceCur > 1e-4) ? pow(faceCur, 1.35) : 0.0;
+      float oppPow = (oppCur > 1e-4) ? pow(oppCur, 1.9) : 0.0;
+      float fresnelRim = (0.32 + 0.68 * facePow) * prox
+                       + 0.34 * oppPow * prox;
+
+      // Crisp specular rim + subtle inner glass refraction glow following pointer
+      float cursorSpec = rimBand * fresnelRim * 0.72
+                       + hairline * hot * 0.52
+                       + innerSheen * hot * 0.16
+                       + hot * 0.065;
+      float strength = 0.58 + 0.42 * u_specularIntensity;
+      color += vec3(0.95, 0.98, 1.0) * cursorSpec * strength * u_pointerActive;
+    }
+
+    // Subtle luminous glass flash pulse when pill is clicked/bouncing
+    if (u_clickPulse > 0.001) {
+      float pulseSpec = rimBand * 0.55 + hairline * 0.36 + innerSheen * 0.18 + 0.055;
+      color += vec3(0.94, 0.98, 1.0) * pulseSpec * u_clickPulse;
     }
 
     color = clamp(color, 0.0, 1.0);
@@ -453,7 +490,10 @@ void main() {
       tintOpacity: gl.getUniformLocation(composeProgram, 'u_tintOpacity'),
       saturation: gl.getUniformLocation(composeProgram, 'u_saturation'),
       brightness: gl.getUniformLocation(composeProgram, 'u_brightness'),
-      shadowOpacity: gl.getUniformLocation(composeProgram, 'u_shadowOpacity')
+      shadowOpacity: gl.getUniformLocation(composeProgram, 'u_shadowOpacity'),
+      pointerCanvasPx: gl.getUniformLocation(composeProgram, 'u_pointerCanvasPx'),
+      pointerActive: gl.getUniformLocation(composeProgram, 'u_pointerActive'),
+      clickPulse: gl.getUniformLocation(composeProgram, 'u_clickPulse')
     };
 
     const vbo = gl.createBuffer();
@@ -648,7 +688,20 @@ void main() {
       gl.uniform1f(locC.brightness, s.brightness);
       gl.uniform1f(locC.shadowOpacity, s.shadowOpacity);
 
-      const padPx = Math.ceil(10 * dpr);
+      const ptr = params.pointer;
+      if (ptr && ptr.active > 0.001) {
+        gl.uniform2f(
+          locC.pointerCanvasPx,
+          (ptr.x - params.canvasRect.left) * dpr,
+          (ptr.y - params.canvasRect.top) * dpr
+        );
+        gl.uniform1f(locC.pointerActive, ptr.active);
+      } else {
+        gl.uniform2f(locC.pointerCanvasPx, -9999, -9999);
+        gl.uniform1f(locC.pointerActive, 0.0);
+      }
+
+      const padPx = Math.ceil(12 * dpr);
       gl.uniform1f(locC.padPx, padPx);
 
       for (let i = 0; i < pills.length; i++) {
@@ -668,6 +721,7 @@ void main() {
         gl.uniform2f(locC.pillSize, wPx, hPx);
         gl.uniform1f(locC.borderRadiusPx, borderRadiusPx);
         gl.uniform1f(locC.edgeMapStartPx, edgeMapStartPx);
+        gl.uniform1f(locC.clickPulse, pill.clickPulse || 0.0);
 
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }

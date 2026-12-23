@@ -90,6 +90,9 @@
   let previewPhase = 0;
   let pointerOffsetX = 0;
   let previewRaf = null;
+  const pvPointer = { targetX: -999, targetY: -999, x: -999, y: -999, targetActive: 0, active: 0, init: false };
+  const pvSpring = { scale: 1, vel: 0, target: 1, pulse: 0 };
+  let pvLastMs = 0;
 
   function drawPreviewBackdrop(ctx, w, h, phase) {
     // Rich dark YouTube-video-like scene with crisp geometric grid & vivid glow waves
@@ -158,11 +161,48 @@
       const rect = previewCard.getBoundingClientRect();
       const norm = (e.clientX - rect.left) / Math.max(1, rect.width) - 0.5;
       pointerOffsetX = norm * 2.2;
+      pvPointer.targetX = e.clientX - rect.left;
+      pvPointer.targetY = e.clientY - rect.top;
+      pvPointer.targetActive = 1;
+      if (!pvPointer.init) {
+        pvPointer.x = pvPointer.targetX;
+        pvPointer.y = pvPointer.targetY;
+        pvPointer.init = true;
+      }
+    });
+    previewCard.addEventListener('pointerleave', () => {
+      pvPointer.targetActive = 0;
+    });
+    previewCard.addEventListener('pointerdown', () => {
+      pvSpring.target = 0.93;
+      pvSpring.vel = -0.8;
+      pvSpring.pulse = 0.5;
+    });
+    window.addEventListener('pointerup', () => {
+      if (pvSpring.target < 1) {
+        pvSpring.target = 1;
+        pvSpring.vel = 2.6;
+        pvSpring.pulse = 1;
+      }
     });
 
-    const tickPreview = () => {
+    const tickPreview = (nowMs) => {
       previewRaf = window.requestAnimationFrame(tickPreview);
+      const dt = pvLastMs ? Math.min(0.033, Math.max(0.001, (nowMs - pvLastMs) / 1000)) : 0.016;
+      pvLastMs = nowMs;
       previewPhase += 0.015;
+
+      if (pvPointer.init) {
+        const kp = 1 - Math.exp(-22 * dt);
+        const kv = 1 - Math.exp(-10 * dt);
+        pvPointer.x += (pvPointer.targetX - pvPointer.x) * kp;
+        pvPointer.y += (pvPointer.targetY - pvPointer.y) * kp;
+        pvPointer.active += (pvPointer.targetActive - pvPointer.active) * kv;
+      }
+      const force = -340 * (pvSpring.scale - pvSpring.target) - 18.5 * pvSpring.vel;
+      pvSpring.vel += force * dt;
+      pvSpring.scale += pvSpring.vel * dt;
+      if (pvSpring.target >= 1) pvSpring.pulse *= Math.exp(-7.5 * dt);
 
       const rect = previewCard.getBoundingClientRect();
       const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -188,16 +228,34 @@
 
       const pillEls = previewCard.querySelectorAll('.pv-pill');
       const pills = [];
+      const delta = pvSpring.scale - 1;
+      const hasBounce = Math.abs(delta) > 0.0005;
+      for (const el of pillEls) {
+        if (el.style.transform) el.style.transform = '';
+      }
       for (const el of pillEls) {
         const r = el.getBoundingClientRect();
         if (r.width < 6 || r.height < 6) continue;
         const pad = settings.shapePaddingPx * 0.5;
+        const baseW = Math.max(12, r.width + pad * 2);
+        const baseH = Math.max(12, r.height + pad * 2);
+        const cx = r.left - rect.left + r.width * 0.5;
+        const cy = r.top - rect.top + r.height * 0.5;
+        const sX = 1 + delta * (baseW / baseH > 1.6 ? 0.55 : 1);
+        const sY = 1 + delta;
+        const pw = baseW * sX;
+        const ph = baseH * sY;
+        if (hasBounce) {
+          el.style.transformOrigin = 'center center';
+          el.style.transform = `scale(${sX.toFixed(4)}, ${sY.toFixed(4)})`;
+        }
         pills.push({
-          x: r.left - rect.left - pad,
-          y: r.top - rect.top - pad,
-          width: Math.max(12, r.width + pad * 2),
-          height: Math.max(12, r.height + pad * 2),
-          borderRadius: (r.height + pad * 2) * 0.5
+          x: cx - pw * 0.5,
+          y: cy - ph * 0.5,
+          width: pw,
+          height: ph,
+          borderRadius: Math.min(pw, ph) * 0.5,
+          clickPulse: pvSpring.pulse
         });
       }
 
@@ -208,6 +266,7 @@
         canvasRect: { left: 0, top: 0, width: w, height: h },
         videoRect: { left: 0, top: 0, width: w, height: h },
         pills,
+        pointer: pvPointer,
         settings
       });
     };

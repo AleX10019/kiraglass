@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YouTube Liquid Glass",
-  "version": "1.1",
+  "version": "1.2",
   "description": "Real-time WebGL Liquid Glass UI for YouTube player controls with glass refraction, Gaussian blur, Fresnel highlights, and deep customization.",
   "homepage_url": "https://github.com/AleX10019/youtube-liquid-glass-extension",
   "permissions": [
