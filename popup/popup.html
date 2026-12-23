@@ -102,11 +102,7 @@
 
     <!-- Presets -->
     <section class="presets" id="presetsBar">
-      <button type="button" class="preset-chip" data-preset="ios26">iOS 26 Clear</button>
-      <button type="button" class="preset-chip" data-preset="crystal">Pure Crystal</button>
-      <button type="button" class="preset-chip" data-preset="frosted">Frosted</button>
-      <button type="button" class="preset-chip" data-preset="prism">Liquid Prism</button>
-      <button type="button" class="preset-chip" data-preset="obsidian">Obsidian</button>
+      <button type="button" class="preset-chip" data-preset="default" data-i18n="presetDefault">Mặc định</button>
     </section>
 
     <!-- Navigation Tabs -->
@@ -124,7 +120,7 @@
         <div class="control-row">
           <div class="control-head">
             <label for="blurRadiusPx" data-i18n="lblBlurRadius">Blur Radius (Làm mờ)</label>
-            <span class="val" id="val_blurRadiusPx">10 px</span>
+            <span class="val" id="val_blurRadiusPx">4 px</span>
           </div>
           <input type="range" id="blurRadiusPx" min="0" max="40" step="1" />
         </div>
@@ -148,7 +144,7 @@
         <div class="control-row">
           <div class="control-head">
             <label for="edgeCurvePower" data-i18n="lblLensCurvature">Lens Curvature (Độ gắt mép kính)</label>
-            <span class="val" id="val_edgeCurvePower">0.33</span>
+            <span class="val" id="val_edgeCurvePower">0.25</span>
           </div>
           <input type="range" id="edgeCurvePower" min="0.15" max="1" step="0.01" />
         </div>
@@ -164,7 +160,7 @@
         <div class="control-row">
           <div class="control-head">
             <label for="chromaticAberration" data-i18n="lblChromaticAberration">Chromatic Aberration (Tán sắc RGB)</label>
-            <span class="val" id="val_chromaticAberration">2.2 px</span>
+            <span class="val" id="val_chromaticAberration">1.4 px</span>
           </div>
           <input type="range" id="chromaticAberration" min="0" max="10" step="0.1" />
         </div>
@@ -175,7 +171,7 @@
         <div class="control-row">
           <div class="control-head">
             <label for="specularIntensity" data-i18n="lblSpecularRim">Specular Rim (Viền sáng Fresnel)</label>
-            <span class="val" id="val_specularIntensity">55%</span>
+            <span class="val" id="val_specularIntensity">0%</span>
           </div>
           <input type="range" id="specularIntensity" min="0" max="1" step="0.01" />
         </div>
@@ -185,7 +181,7 @@
             <label for="tintOpacity" data-i18n="lblGlassTint">Glass Tint (Màu &amp; độ phủ kính)</label>
             <div class="tint-inline">
               <input type="color" id="tintColor" data-i18n-title="titleTintColor" title="Chọn màu phủ kính" />
-              <span class="val" id="val_tintOpacity">22%</span>
+              <span class="val" id="val_tintOpacity">32%</span>
             </div>
           </div>
           <input type="range" id="tintOpacity" min="0" max="0.75" step="0.01" />
@@ -210,7 +206,7 @@
         <div class="control-row">
           <div class="control-head">
             <label for="shadowOpacity" data-i18n="lblDropShadow">Drop Shadow (Bóng đổ khung kính)</label>
-            <span class="val" id="val_shadowOpacity">32%</span>
+            <span class="val" id="val_shadowOpacity">0%</span>
           </div>
           <input type="range" id="shadowOpacity" min="0" max="0.8" step="0.02" />
         </div>
@@ -218,7 +214,7 @@
         <div class="control-row">
           <div class="control-head">
             <label for="iconOpacity" data-i18n="lblIconOpacity">Độ mờ Icon &amp; Timeline</label>
-            <span class="val" id="val_iconOpacity">75%</span>
+            <span class="val" id="val_iconOpacity">86%</span>
           </div>
           <input type="range" id="iconOpacity" min="0.2" max="1" step="0.01" />
         </div>
@@ -368,7 +364,7 @@
     <section class="update-bar" id="updateBar">
       <div class="update-row">
         <div class="update-meta">
-          <span class="ver-pill" id="verPill">v1.0.0</span>
+          <span class="ver-pill" id="verPill">v1.1</span>
           <span class="update-status" id="updateStatus"></span>
         </div>
         <div class="update-actions">

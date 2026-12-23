@@ -9,7 +9,7 @@ Chrome / Edge extension (Manifest V3) that brings **real-time WebGL Liquid Glass
 ## Features / Tính năng nổi bật
 
 - **Real-Time WebGL Glass Engine:** Samples live video frames behind YouTube's control pills for authentic lens refraction, Gaussian blur, chromatic aberration, vibrancy, and Fresnel rim lighting.
-- **Built-in Presets & Custom Profiles:** Includes *iOS 26 Clear*, *Pure Crystal*, *Frosted*, *Liquid Prism*, and *Obsidian*, plus a full Config Profiles manager with JSON Import/Export.
+- **Clean Default Preset & Custom Profiles:** Ships with a tuned clean Liquid Glass default preset, plus a full Config Profiles manager with quick-switch chips and JSON Import/Export.
 - **Flexible Layout & Center Controls:** Supports grouped, split, or individual right controls, additive (`Add`) / `Screen` / `Normal` icon blend modes, and optional centered Play/Pause + Rewind/Forward Liquid Glass buttons.
 - **Works Seamlessly with [YouTube Danmaku](https://github.com/AleX10019/youtube-danmaku):** Automatically wraps the comment composer inside the WebGL Liquid Glass control pill.
 - **5 Languages:** Switch anytime between **Tiếng Việt, English, 日本語, 中文, 한국어**.

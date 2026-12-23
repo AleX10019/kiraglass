@@ -28,6 +28,7 @@
       tabMaterial: 'Vật liệu',
       tabShapes: 'Hình dáng',
       tabProfiles: 'Hồ sơ',
+      presetDefault: 'Mặc định',
 
       lblBlurRadius: 'Blur Radius (Làm mờ)',
       lblEdgeRefraction: 'Edge Refraction (Vùng khúc xạ viền)',
@@ -139,6 +140,7 @@
       tabMaterial: 'Material',
       tabShapes: 'Shapes',
       tabProfiles: 'Profiles',
+      presetDefault: 'Default',
 
       lblBlurRadius: 'Blur Radius',
       lblEdgeRefraction: 'Edge Refraction Zone',
@@ -250,6 +252,7 @@
       tabMaterial: '質感',
       tabShapes: '形状',
       tabProfiles: 'プロファイル',
+      presetDefault: 'デフォルト',
 
       lblBlurRadius: 'ぼかし半径 (Blur)',
       lblEdgeRefraction: 'エッジ屈折範囲',
@@ -361,6 +364,7 @@
       tabMaterial: '材质',
       tabShapes: '形状',
       tabProfiles: '配置档案',
+      presetDefault: '默认',
 
       lblBlurRadius: '模糊半径 (Blur)',
       lblEdgeRefraction: '边缘折射范围',
@@ -472,6 +476,7 @@
       tabMaterial: '재질',
       tabShapes: '모양',
       tabProfiles: '프로필',
+      presetDefault: '기본값',
 
       lblBlurRadius: '블러 반경 (Blur)',
       lblEdgeRefraction: '테두리 굴절 범위',

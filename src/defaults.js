@@ -5,24 +5,24 @@
     enabled: true,
     language: 'vi',            // 'vi' | 'en' | 'ja' | 'zh' | 'ko'
 
-    // Core Liquid Glass WebGL params (from liquid-glass-webgl-main)
-    blurRadiusPx: 10,          // 0 .. 40 (Gaussian blur radius in CSS px)
+    // Core Liquid Glass WebGL params
+    blurRadiusPx: 4,           // 0 .. 40 (Gaussian blur radius in CSS px)
     edgeMapStart: 0.85,        // 0 .. 1 (portion of border radius where refraction starts)
     edgeMapMaxPx: 0,           // 0 .. 120 (0 = unlimited opposite-edge raymarch cap)
     refractionStrength: 1.0,   // 0 .. 2.0 (multiplier on q mapping curve)
-    edgeCurvePower: 0.333,     // 0.15 .. 1.0 (lens falloff exponent; 1/3 matches original)
+    edgeCurvePower: 0.25,      // 0.15 .. 1.0 (lens falloff exponent)
 
     // Optical & Material params
-    chromaticAberration: 2.2,  // 0 .. 10 (px RGB dispersion near curved edge)
-    specularIntensity: 0.55,   // 0 .. 1.0 (Fresnel / directional glass bevel highlight)
+    chromaticAberration: 1.4,  // 0 .. 10 (px RGB dispersion near curved edge)
+    specularIntensity: 0,      // 0 .. 1.0 (Fresnel / directional glass bevel highlight)
     tintColor: '#14161c',      // Hex tint color for glass readability
-    tintOpacity: 0.22,         // 0 .. 0.75
+    tintOpacity: 0.32,         // 0 .. 0.75
     saturation: 1.3,           // 0.5 .. 2.2 (Apple-style vibrancy boost)
     brightness: 1.02,          // 0.6 .. 1.5
-    shadowOpacity: 0.32,       // 0 .. 0.8 (soft drop shadow under pills)
+    shadowOpacity: 0,          // 0 .. 0.8 (soft drop shadow under pills)
 
     // Icon & Timeline Overlay Styling
-    iconOpacity: 0.75,         // 0.2 .. 1.0 (opacity for icons, text & timeline)
+    iconOpacity: 0.86,         // 0.2 .. 1.0 (opacity for icons, text & timeline)
     blendMode: 'plus-lighter', // 'plus-lighter' (Add) | 'screen' | 'normal'
 
     // Shape & Geometry params
@@ -49,89 +49,29 @@
   };
 
   const PRESETS = {
-    ios26: {
-      name: 'iOS 26 Clear',
+    default: {
+      name: 'Default',
       values: {
-        blurRadiusPx: 10,
+        blurRadiusPx: 4,
         edgeMapStart: 0.85,
         edgeMapMaxPx: 0,
         refractionStrength: 1.0,
-        edgeCurvePower: 0.333,
-        chromaticAberration: 2.2,
-        specularIntensity: 0.55,
+        edgeCurvePower: 0.25,
+        chromaticAberration: 1.4,
+        specularIntensity: 0,
         tintColor: '#14161c',
-        tintOpacity: 0.22,
+        tintOpacity: 0.32,
         saturation: 1.3,
         brightness: 1.02,
-        shadowOpacity: 0.32
-      }
-    },
-    crystal: {
-      name: 'Pure Crystal',
-      values: {
-        blurRadiusPx: 4,
-        edgeMapStart: 0.92,
-        edgeMapMaxPx: 0,
-        refractionStrength: 1.25,
-        edgeCurvePower: 0.28,
-        chromaticAberration: 3.5,
-        specularIntensity: 0.72,
-        tintColor: '#ffffff',
-        tintOpacity: 0.08,
-        saturation: 1.4,
-        brightness: 1.06,
-        shadowOpacity: 0.28
-      }
-    },
-    frosted: {
-      name: 'Frosted Mist',
-      values: {
-        blurRadiusPx: 22,
-        edgeMapStart: 0.72,
-        edgeMapMaxPx: 48,
-        refractionStrength: 0.75,
-        edgeCurvePower: 0.42,
-        chromaticAberration: 1.0,
-        specularIntensity: 0.42,
-        tintColor: '#1a1d26',
-        tintOpacity: 0.32,
-        saturation: 1.25,
-        brightness: 1.0,
-        shadowOpacity: 0.36
-      }
-    },
-    prism: {
-      name: 'Liquid Prism',
-      values: {
-        blurRadiusPx: 7,
-        edgeMapStart: 0.95,
-        edgeMapMaxPx: 0,
-        refractionStrength: 1.55,
-        edgeCurvePower: 0.25,
-        chromaticAberration: 6.0,
-        specularIntensity: 0.8,
-        tintColor: '#0e1320',
-        tintOpacity: 0.16,
-        saturation: 1.65,
-        brightness: 1.08,
-        shadowOpacity: 0.3
-      }
-    },
-    obsidian: {
-      name: 'Dark Obsidian',
-      values: {
-        blurRadiusPx: 14,
-        edgeMapStart: 0.8,
-        edgeMapMaxPx: 60,
-        refractionStrength: 0.9,
-        edgeCurvePower: 0.35,
-        chromaticAberration: 1.5,
-        specularIntensity: 0.48,
-        tintColor: '#07080c',
-        tintOpacity: 0.48,
-        saturation: 1.15,
-        brightness: 0.92,
-        shadowOpacity: 0.45
+        shadowOpacity: 0,
+        iconOpacity: 0.86,
+        blendMode: 'plus-lighter',
+        playButtonPosition: 'center',
+        centerSeekSeconds: 10,
+        autoBorderRadius: true,
+        borderRadiusPx: 20,
+        shapePaddingPx: 0,
+        rightControlsMode: 'grouped'
       }
     }
   };
