@@ -1,8 +1,13 @@
 # YouTube Liquid Glass
 
-Chrome / Edge extension (Manifest V3) that brings an **iOS 27-inspired real-time Liquid Glass UI** to the YouTube video player — featuring live glass refraction, subtle Fresnel lighting, elastic touch physics, fluid 3D menu animations, custom profiles, and 5 languages.
+Google Chrome extension (Manifest V3) that brings an **iOS 27-inspired real-time Liquid Glass UI** to the YouTube video player — featuring live glass refraction, subtle Fresnel lighting, elastic touch physics, fluid 3D menu animations, custom profiles, and 5 languages.
 
-> Tiện ích Chrome/Edge mang giao diện **Liquid Glass chuẩn iOS 27** lên trình phát video YouTube — với khúc xạ kính thời gian thực, ánh sáng viền theo con trỏ chuột, vật lý đàn hồi khi kéo chạm, hiệu ứng menu 3D mượt mà, quản lý hồ sơ tùy chỉnh và 5 ngôn ngữ.
+> Tiện ích dành cho **Google Chrome** mang giao diện **Liquid Glass chuẩn iOS 27** lên trình phát video YouTube — với khúc xạ kính thời gian thực, ánh sáng viền theo con trỏ chuột, vật lý đàn hồi khi kéo chạm, hiệu ứng menu 3D mượt mà, quản lý hồ sơ tùy chỉnh và 5 ngôn ngữ.
+
+> [!NOTE]
+> **Browser Support / Hỗ trợ trình duyệt:** Currently recommended for **Google Chrome** only. Other browsers (such as **Brave**, **Firefox**, etc.) are not yet stable and may experience display or compatibility issues.
+>
+> *Hiện tại tiện ích chỉ hỗ trợ tốt nhất trên **Google Chrome**. Các trình duyệt khác như **Brave**, **Firefox**,... hiện đang gặp lỗi và chưa ổn định.*
 
 ---
 
@@ -21,7 +26,7 @@ Chrome / Edge extension (Manifest V3) that brings an **iOS 27-inspired real-time
 ## Installation / Cài đặt
 
 1. Download the latest `.zip` from [**Releases**](https://github.com/AleX10019/youtube-liquid-glass-extension/releases) and extract it to a folder.
-2. Open `chrome://extensions` (or `edge://extensions`).
+2. Open `chrome://extensions` in **Google Chrome**.
 3. Turn on **Developer mode** (Chế độ nhà phát triển).
 4. Click **Load unpacked** (Tải tiện ích đã giải nén) and select the extracted folder.
 5. Open any YouTube video and click the extension icon to customize live.
