@@ -435,37 +435,130 @@
       this.playerEl.addEventListener('pointermove', this.onPlayerPointerMove, { passive: true });
       this.playerEl.addEventListener('pointerleave', this.onPlayerPointerLeave, { passive: true });
 
-      // iOS 27 whole-pill spring bounce on pointerdown / pointerup (capture phase catches all buttons)
+      // iOS 27 whole-pill liquid drag-stretch + spring snap-back (capture phase catches all buttons & popups)
+      this.suppressClickUntil = 0;
+      this.activeContextEl = null;
       this.onPillPointerDown = (e) => {
         if (!currentSettings.enabled || e.button !== 0) return;
+        const target = e.target;
+        const inPlayer = Boolean(target && this.playerEl.contains(target));
+        const inContext = Boolean(
+          !inPlayer &&
+          this.activeContextEl &&
+          this.activeContextEl.isConnected &&
+          target &&
+          this.activeContextEl.contains(target)
+        );
+        if (!inPlayer && !inContext) return;
         updatePointerPos(e);
-        const pillEl = this.findPillElementForTarget(e.target);
+        const pillEl = this.findPillElementForTarget(target);
         if (!pillEl) return;
+        const isSlider = Boolean(
+          target &&
+          typeof target.closest === 'function' &&
+          target.closest('.ytp-volume-panel, .ytp-volume-slider, .ytp-menuitem-range, [role="slider"]')
+        );
         const sp = this.getOrCreateSpring(pillEl);
         sp.pressed = true;
-        sp.target = 0.935;
-        sp.vel = Math.min(sp.vel, -0.85);
-        sp.pulse = Math.max(sp.pulse, 0.45);
+        sp.canDrag = !isSlider;
+        sp.startX = e.clientX;
+        sp.startY = e.clientY;
+        sp.dragDist = 0;
+        sp.target = 0.945;
+        sp.vel = Math.min(sp.vel, -0.8);
+        sp.targetTx = 0;
+        sp.targetTy = 0;
+        sp.targetSx = 0;
+        sp.targetSy = 0;
+        sp.pulse = Math.max(sp.pulse, 0.42);
         this.pressedPillEl = pillEl;
         this.markDirty(36);
+        this.ensureLoop();
+      };
+      this.onPillPointerMove = (e) => {
+        if (!currentSettings.enabled) return;
+        if (!this.pressedPillEl) {
+          // Keep cursor-reactive Fresnel active when hovering body-mounted right-click context menu
+          if (this.activeContextEl && this.activeContextEl.isConnected && e.target && this.activeContextEl.contains(e.target)) {
+            updatePointerPos(e);
+            this.markDirty(4);
+            this.ensureLoop();
+          }
+          return;
+        }
+        updatePointerPos(e);
+        const sp = this.pillSprings.get(this.pressedPillEl);
+        if (!sp || !sp.pressed || !sp.canDrag) return;
+
+        const dx = e.clientX - sp.startX;
+        const dy = e.clientY - sp.startY;
+        const dist = Math.hypot(dx, dy);
+        sp.dragDist = Math.max(sp.dragDist, dist);
+
+        // Smooth Apple-style rubber-band resistance (tanh never hits a harsh stop)
+        const maxShiftX = 18;
+        const maxShiftY = 15;
+        sp.targetTx = maxShiftX * Math.tanh(dx / (maxShiftX * 1.65));
+        sp.targetTy = maxShiftY * Math.tanh(dy / (maxShiftY * 1.65));
+
+        // Volume-preserving anisotropic liquid stretch along the drag axis
+        const pullX = Math.tanh(Math.abs(dx) / 52);
+        const pullY = Math.tanh(Math.abs(dy) / 52);
+        const pullTotal = Math.tanh(dist / 58);
+        sp.targetSx = 0.19 * pullX - 0.085 * pullY;
+        sp.targetSy = 0.19 * pullY - 0.085 * pullX;
+        // Gently lifts out of pressed state into glossy stretched droplet as you tug it
+        sp.target = 0.945 + 0.085 * pullTotal;
+        sp.pulse = Math.max(sp.pulse, 0.35 + 0.48 * pullTotal);
+
+        this.markDirty(12);
         this.ensureLoop();
       };
       this.onPillPointerUp = (e) => {
         if (!this.pressedPillEl) return;
         const sp = this.pillSprings.get(this.pressedPillEl);
         if (sp) {
+          const wasDragged = sp.dragDist > 6;
+          if (sp.dragDist > 20) {
+            // Suppress accidental button/menuitem activation when user intentionally dragged far to stretch
+            this.suppressClickUntil = performance.now() + 90;
+          }
           sp.pressed = false;
           sp.target = 1.0;
+          sp.targetTx = 0;
+          sp.targetTy = 0;
+          sp.targetSx = 0;
+          sp.targetSy = 0;
           if (e.type === 'pointerup') {
-            sp.vel = Math.max(sp.vel, 2.65);
+            if (wasDragged) {
+              sp.vel += 1.25 * Math.min(1, sp.dragDist / 45);
+            } else {
+              sp.vel = Math.max(sp.vel, 2.65);
+            }
             sp.pulse = 1.0;
           }
         }
         this.pressedPillEl = null;
-        this.markDirty(48);
+        this.markDirty(56);
         this.ensureLoop();
       };
-      this.playerEl.addEventListener('pointerdown', this.onPillPointerDown, true);
+      this.onPillClickSuppress = (e) => {
+        if (this.suppressClickUntil && performance.now() < this.suppressClickUntil) {
+          this.suppressClickUntil = 0;
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+        }
+      };
+      this.onPillDragStart = (e) => {
+        if (this.pressedPillEl) {
+          e.preventDefault();
+        }
+      };
+      document.addEventListener('pointerdown', this.onPillPointerDown, true);
+      document.addEventListener('click', this.onPillClickSuppress, true);
+      document.addEventListener('dragstart', this.onPillDragStart, true);
+      window.addEventListener('pointermove', this.onPillPointerMove, { passive: true });
       window.addEventListener('pointerup', this.onPillPointerUp, { passive: true });
       window.addEventListener('pointercancel', this.onPillPointerUp, { passive: true });
 
@@ -753,10 +846,11 @@
 
     renderPopups(popups, video, videoRect, dpr, isPlaying, videoChanged) {
       const { settingsEl, contextEl } = popups || {};
+      this.activeContextEl = contextEl || null;
       const controlsRect = this.chromeControls ? this.chromeControls.getBoundingClientRect() : { height: 48 };
       const isBigMode = this.playerEl.classList.contains('ytp-big-mode') || controlsRect.height >= 56;
       const baseRadius = isBigMode ? 24 : 20;
-      const MARGIN_PX = 16;
+      const MARGIN_PX = 28;
       let changed = false;
 
       // 1. Settings menu Liquid Glass (always display:block; toggle .yt-lg-visible for 0-lag GPU compositing!)
@@ -766,15 +860,26 @@
       } else if (this.ensurePopupCanvas()) {
         const r = settingsEl.getBoundingClientRect();
         if (r.width >= 16 && r.height >= 16) {
+          const pill = {
+            el: settingsEl,
+            isPopup: true,
+            left: r.left,
+            top: r.top,
+            width: r.width,
+            height: r.height,
+            borderRadius: Math.min(Math.min(r.width, r.height) * 0.5, baseRadius),
+            clickPulse: 0
+          };
+          this.applySpringToPill(pill);
+
           const offsetRefEl = this.popupCanvas.offsetParent || this.playerEl;
           const offsetRefRect = offsetRefEl.getBoundingClientRect();
-          const pLeft = Math.floor(r.left - MARGIN_PX);
-          const pTop = Math.floor(r.top - MARGIN_PX);
-          const pW = Math.ceil(r.width + MARGIN_PX * 2);
-          const pH = Math.ceil(r.height + MARGIN_PX * 2);
-          const rad = Math.min(Math.min(r.width, r.height) * 0.5, baseRadius);
+          const pLeft = Math.floor(pill.left - MARGIN_PX);
+          const pTop = Math.floor(pill.top - MARGIN_PX);
+          const pW = Math.ceil(pill.width + MARGIN_PX * 2);
+          const pH = Math.ceil(pill.height + MARGIN_PX * 2);
 
-          const pSig = `${pLeft},${pTop},${pW},${pH},${Math.round(r.left * 2)},${Math.round(r.top * 2)},${Math.round(r.width * 2)},${Math.round(r.height * 2)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
+          const pSig = `${pLeft},${pTop},${pW},${pH},${Math.round(pill.left * 2)},${Math.round(pill.top * 2)},${Math.round(pill.width * 2)},${Math.round(pill.height * 2)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
           const pGeomChanged = pSig !== this.lastPopupGeometrySig;
           if (pGeomChanged) changed = true;
 
@@ -794,11 +899,12 @@
                 videoRect,
                 pills: [
                   {
-                    x: r.left - pLeft,
-                    y: r.top - pTop,
-                    width: r.width,
-                    height: r.height,
-                    borderRadius: rad
+                    x: pill.left - pLeft,
+                    y: pill.top - pTop,
+                    width: pill.width,
+                    height: pill.height,
+                    borderRadius: pill.borderRadius,
+                    clickPulse: pill.clickPulse || 0
                   }
                 ],
                 pointer: this.pointer,
@@ -818,19 +924,30 @@
       } else if (this.ensureContextCanvas(contextEl)) {
         const r = contextEl.getBoundingClientRect();
         if (r.width >= 16 && r.height >= 16) {
+          const pill = {
+            el: contextEl,
+            isPopup: true,
+            left: r.left,
+            top: r.top,
+            width: r.width,
+            height: r.height,
+            borderRadius: Math.min(Math.min(r.width, r.height) * 0.5, baseRadius),
+            clickPulse: 0
+          };
+          this.applySpringToPill(pill);
+
           const cs = window.getComputedStyle(contextEl);
           const ctxZ = Number.parseInt(cs.zIndex, 10);
           if (Number.isFinite(ctxZ) && ctxZ > 1) {
             this.contextCanvas.style.zIndex = String(ctxZ - 1);
           }
 
-          const cLeft = Math.floor(r.left - MARGIN_PX);
-          const cTop = Math.floor(r.top - MARGIN_PX);
-          const cW = Math.ceil(r.width + MARGIN_PX * 2);
-          const cH = Math.ceil(r.height + MARGIN_PX * 2);
-          const rad = Math.min(Math.min(r.width, r.height) * 0.5, baseRadius);
+          const cLeft = Math.floor(pill.left - MARGIN_PX);
+          const cTop = Math.floor(pill.top - MARGIN_PX);
+          const cW = Math.ceil(pill.width + MARGIN_PX * 2);
+          const cH = Math.ceil(pill.height + MARGIN_PX * 2);
 
-          const cSig = `${cLeft},${cTop},${cW},${cH},${Math.round(r.left * 2)},${Math.round(r.top * 2)},${Math.round(r.width * 2)},${Math.round(r.height * 2)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
+          const cSig = `${cLeft},${cTop},${cW},${cH},${Math.round(pill.left * 2)},${Math.round(pill.top * 2)},${Math.round(pill.width * 2)},${Math.round(pill.height * 2)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
           const cGeomChanged = cSig !== this.lastContextGeometrySig;
           if (cGeomChanged) changed = true;
 
@@ -850,11 +967,12 @@
                 videoRect,
                 pills: [
                   {
-                    x: r.left - cLeft,
-                    y: r.top - cTop,
-                    width: r.width,
-                    height: r.height,
-                    borderRadius: rad
+                    x: pill.left - cLeft,
+                    y: pill.top - cTop,
+                    width: pill.width,
+                    height: pill.height,
+                    borderRadius: pill.borderRadius,
+                    clickPulse: pill.clickPulse || 0
                   }
                 ],
                 pointer: this.pointer,
@@ -1483,6 +1601,14 @@
       if (target.closest('input, textarea')) return null;
       const centerBtn = target.closest('.yt-lg-center-btn');
       if (centerBtn) return centerBtn;
+      if (currentSettings.targets.settingsPopup) {
+        const settingsPopup = target.closest('.ytp-popup.ytp-settings-menu');
+        if (settingsPopup && this.playerEl.contains(settingsPopup)) return settingsPopup;
+        const ctxPopup = target.closest('.ytp-popup.ytp-contextmenu, .ytp-contextmenu');
+        if (ctxPopup && (ctxPopup === this.activeContextEl || this.playerEl.contains(ctxPopup))) {
+          return ctxPopup;
+        }
+      }
       const pill = target.closest('[data-yt-lg-pill="1"]');
       if (pill && !pill.classList.contains('ytp-popup') && !pill.classList.contains('ytp-contextmenu')) {
         return pill;
@@ -1493,7 +1619,15 @@
     getOrCreateSpring(el) {
       let sp = this.pillSprings.get(el);
       if (!sp) {
-        sp = { scale: 1, vel: 0, target: 1, pressed: false, pulse: 0 };
+        sp = {
+          scale: 1, vel: 0, target: 1,
+          tx: 0, vtx: 0, targetTx: 0,
+          ty: 0, vty: 0, targetTy: 0,
+          sx: 0, vsx: 0, targetSx: 0,
+          sy: 0, vsy: 0, targetSy: 0,
+          startX: 0, startY: 0, dragDist: 0, canDrag: true,
+          pressed: false, pulse: 0
+        };
         this.pillSprings.set(el, sp);
       }
       return sp;
@@ -1537,20 +1671,33 @@
         }
       }
 
-      // 2. Damped harmonic spring physics per clicked pill (smooth iOS 27 liquid bounce)
-      const STIFFNESS = 340;
-      const DAMPING = 18.5;
+      // 2. Damped harmonic spring physics per interacted pill (iOS 27 rubber-band drag + elastic snap-back)
       for (const [el, sp] of this.pillSprings.entries()) {
         if (!el || !el.isConnected) {
           this.pillSprings.delete(el);
           continue;
         }
-        const force = -STIFFNESS * (sp.scale - sp.target) - DAMPING * sp.vel;
-        sp.vel += force * dt;
-        sp.scale += sp.vel * dt;
-        sp.scale = Math.max(0.84, Math.min(1.22, sp.scale));
+        // Tight tracking spring while held & dragging; lively underdamped elastic spring on release
+        const k = sp.pressed ? 520 : 350;
+        const d = sp.pressed ? 38.0 : 15.5;
+
+        sp.vel += (-k * (sp.scale - sp.target) - d * sp.vel) * dt;
+        sp.scale = Math.max(0.84, Math.min(1.22, sp.scale + sp.vel * dt));
+
+        sp.vtx += (-k * (sp.tx - sp.targetTx) - d * sp.vtx) * dt;
+        sp.tx = Math.max(-28, Math.min(28, sp.tx + sp.vtx * dt));
+
+        sp.vty += (-k * (sp.ty - sp.targetTy) - d * sp.vty) * dt;
+        sp.ty = Math.max(-24, Math.min(24, sp.ty + sp.vty * dt));
+
+        sp.vsx += (-k * (sp.sx - sp.targetSx) - d * sp.vsx) * dt;
+        sp.sx = Math.max(-0.22, Math.min(0.26, sp.sx + sp.vsx * dt));
+
+        sp.vsy += (-k * (sp.sy - sp.targetSy) - d * sp.vsy) * dt;
+        sp.sy = Math.max(-0.22, Math.min(0.26, sp.sy + sp.vsy * dt));
+
         if (!sp.pressed) {
-          sp.pulse *= Math.exp(-7.5 * dt);
+          sp.pulse *= Math.exp(-7.2 * dt);
           if (sp.pulse < 0.004) sp.pulse = 0;
         }
 
@@ -1558,6 +1705,14 @@
           !sp.pressed &&
           Math.abs(sp.scale - 1.0) < 0.0007 &&
           Math.abs(sp.vel) < 0.003 &&
+          Math.abs(sp.tx) < 0.06 &&
+          Math.abs(sp.vtx) < 0.25 &&
+          Math.abs(sp.ty) < 0.06 &&
+          Math.abs(sp.vty) < 0.25 &&
+          Math.abs(sp.sx) < 0.0007 &&
+          Math.abs(sp.vsx) < 0.003 &&
+          Math.abs(sp.sy) < 0.0007 &&
+          Math.abs(sp.vsy) < 0.003 &&
           sp.pulse < 0.004;
         if (settled) {
           el.style.transform = '';
@@ -1579,28 +1734,41 @@
 
       const delta = sp.scale - 1.0;
       const aspect = pill.width / Math.max(1, pill.height);
-      // Wide grouped capsules swell softly in width and cleanly in height; circles scale isotropically
-      const xGain = aspect > 1.6 ? Math.max(0.32, 1.35 / aspect) : 1.0;
-      const yGain = 1.0;
-      const sX = 1.0 + delta * xGain;
-      const sY = 1.0 + delta * yGain;
+      let sX;
+      let sY;
+      if (pill.isPopup) {
+        // Large glass menus (Settings / Right-click) get weighted iOS 27 popover stretch
+        const gain = 0.42;
+        sX = Math.max(0.9, Math.min(1.12, 1.0 + delta * gain + sp.sx * gain));
+        sY = Math.max(0.9, Math.min(1.12, 1.0 + delta * gain + sp.sy * gain));
+      } else {
+        // Wide grouped capsules swell/stretch proportionally softer in width; circles stretch isotropically
+        const xGain = aspect > 1.6 ? Math.max(0.35, 1.45 / aspect) : 1.0;
+        sX = Math.max(0.82, Math.min(1.26, 1.0 + delta * xGain + sp.sx * xGain));
+        sY = Math.max(0.82, Math.min(1.26, 1.0 + delta + sp.sy));
+      }
 
       const cx = pill.left + pill.width * 0.5;
       const cy = pill.top + pill.height * 0.5;
       const elRect = el.getBoundingClientRect();
       const origX = cx - elRect.left;
       const origY = cy - elRect.top;
+      const newCx = cx + sp.tx;
+      const newCy = cy + sp.ty;
       const newW = pill.width * sX;
       const newH = pill.height * sY;
-      pill.left = cx - newW * 0.5;
-      pill.top = cy - newH * 0.5;
+      pill.left = newCx - newW * 0.5;
+      pill.top = newCy - newH * 0.5;
       pill.width = newW;
       pill.height = newH;
-      pill.borderRadius = Math.min(newW, newH) * 0.5;
-      pill.clickPulse = Math.min(1.0, sp.pulse + Math.max(0, delta) * 3.5);
+      pill.borderRadius = pill.isPopup
+        ? Math.min(Math.min(newW, newH) * 0.5, pill.borderRadius * Math.min(sX, sY))
+        : Math.min(newW, newH) * 0.5;
+      const stretchEnergy = (Math.abs(sp.sx) + Math.abs(sp.sy)) * (pill.isPopup ? 1.5 : 2.2);
+      pill.clickPulse = Math.min(1.0, sp.pulse + Math.max(0, delta) * 3.5 + stretchEnergy);
 
       el.style.transformOrigin = `${origX.toFixed(1)}px ${origY.toFixed(1)}px`;
-      el.style.transform = `scale(${sX.toFixed(4)}, ${sY.toFixed(4)})`;
+      el.style.transform = `translate3d(${sp.tx.toFixed(2)}px, ${sp.ty.toFixed(2)}px, 0) scale(${sX.toFixed(4)}, ${sY.toFixed(4)})`;
     }
 
     renderFrame(isSyncPrePaint = false) {
@@ -1647,9 +1815,12 @@
       const videoChanged = Math.abs(videoTime - this.lastVideoTime) > 1e-4;
       const videoRect = getPaintedVideoRect(video);
       const dpr = Math.min(currentSettings.maxDpr, window.devicePixelRatio || 1);
-      const MARGIN_PX = 24;
+      const MARGIN_PX = 28;
 
       let anyGeomChanged = physicsActive;
+
+      // Temporarily clear DOM spring transforms BEFORE measuring popups & pills so there is zero double-scaling
+      this.clearSpringTransforms();
 
       // Render Settings & Right-Click Context Menu Liquid Glass popups (even if bottom controls autohid!)
       const popupActive = this.renderPopups(openPopups, video, videoRect, dpr, isPlaying, videoChanged || physicsActive);
@@ -1685,9 +1856,6 @@
         this.playerEl.classList.add('yt-lg-center-hidden');
         if (this.centerRenderer) this.centerRenderer.clear();
       }
-
-      // Temporarily clear DOM spring transforms before measuring base rects so there is zero double-scaling
-      this.clearSpringTransforms();
 
       const pillsViewport = isMiniplayer ? [] : this.collectPills();
       for (let i = 0; i < pillsViewport.length; i++) {
@@ -1902,7 +2070,16 @@
         this.playerEl.removeEventListener('pointerleave', this.onPlayerPointerLeave);
       }
       if (this.onPillPointerDown) {
-        this.playerEl.removeEventListener('pointerdown', this.onPillPointerDown, true);
+        document.removeEventListener('pointerdown', this.onPillPointerDown, true);
+      }
+      if (this.onPillClickSuppress) {
+        document.removeEventListener('click', this.onPillClickSuppress, true);
+      }
+      if (this.onPillDragStart) {
+        document.removeEventListener('dragstart', this.onPillDragStart, true);
+      }
+      if (this.onPillPointerMove) {
+        window.removeEventListener('pointermove', this.onPillPointerMove);
       }
       if (this.onPillPointerUp) {
         window.removeEventListener('pointerup', this.onPillPointerUp);
