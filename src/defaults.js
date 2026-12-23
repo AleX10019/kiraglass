@@ -1,0 +1,262 @@
+(() => {
+  'use strict';
+
+  const DEFAULT_SETTINGS = {
+    enabled: true,
+    language: 'vi',            // 'vi' | 'en' | 'ja' | 'zh' | 'ko'
+
+    // Core Liquid Glass WebGL params (from liquid-glass-webgl-main)
+    blurRadiusPx: 10,          // 0 .. 40 (Gaussian blur radius in CSS px)
+    edgeMapStart: 0.85,        // 0 .. 1 (portion of border radius where refraction starts)
+    edgeMapMaxPx: 0,           // 0 .. 120 (0 = unlimited opposite-edge raymarch cap)
+    refractionStrength: 1.0,   // 0 .. 2.0 (multiplier on q mapping curve)
+    edgeCurvePower: 0.333,     // 0.15 .. 1.0 (lens falloff exponent; 1/3 matches original)
+
+    // Optical & Material params
+    chromaticAberration: 2.2,  // 0 .. 10 (px RGB dispersion near curved edge)
+    specularIntensity: 0.55,   // 0 .. 1.0 (Fresnel / directional glass bevel highlight)
+    tintColor: '#14161c',      // Hex tint color for glass readability
+    tintOpacity: 0.22,         // 0 .. 0.75
+    saturation: 1.3,           // 0.5 .. 2.2 (Apple-style vibrancy boost)
+    brightness: 1.02,          // 0.6 .. 1.5
+    shadowOpacity: 0.32,       // 0 .. 0.8 (soft drop shadow under pills)
+
+    // Icon & Timeline Overlay Styling
+    iconOpacity: 0.75,         // 0.2 .. 1.0 (opacity for icons, text & timeline)
+    blendMode: 'plus-lighter', // 'plus-lighter' (Add) | 'screen' | 'normal'
+
+    // Shape & Geometry params
+    playButtonPosition: 'center', // 'center' (giữa video + tua nhanh/chậm) | 'bottom' (dưới thanh điều khiển)
+    centerSeekSeconds: 10,        // 5 | 10 | 15 | 30 (giây tua cho 2 nút bên cạnh)
+    autoBorderRadius: true,       // Follow YouTube pill border-radius automatically
+    borderRadiusPx: 20,        // Manual border-radius when autoBorderRadius is false
+    shapePaddingPx: 0,         // -4 .. 6 (fine-tune capsule inset/outset)
+    rightControlsMode: 'grouped', // 'grouped' | 'split' | 'individual'
+
+    // Target YouTube control shapes
+    targets: {
+      playControls: true,      // Play/Pause, Prev, Next rounded buttons
+      volume: true,            // Volume button & expanding slider pill
+      time: true,              // Time display pill (0:05 / 5:31)
+      chapter: true,           // Chapter title pill
+      rightControls: true,     // Right controls rounded bar
+      settingsPopup: true      // Settings & Right-click context menu popups
+    },
+
+    // Performance & Quality
+    blurDownscale: 0.5,        // 0.5 (fast) | 1.0 (ultra sharp blur)
+    maxDpr: 2                  // 1 | 1.5 | 2
+  };
+
+  const PRESETS = {
+    ios26: {
+      name: 'iOS 26 Clear',
+      values: {
+        blurRadiusPx: 10,
+        edgeMapStart: 0.85,
+        edgeMapMaxPx: 0,
+        refractionStrength: 1.0,
+        edgeCurvePower: 0.333,
+        chromaticAberration: 2.2,
+        specularIntensity: 0.55,
+        tintColor: '#14161c',
+        tintOpacity: 0.22,
+        saturation: 1.3,
+        brightness: 1.02,
+        shadowOpacity: 0.32
+      }
+    },
+    crystal: {
+      name: 'Pure Crystal',
+      values: {
+        blurRadiusPx: 4,
+        edgeMapStart: 0.92,
+        edgeMapMaxPx: 0,
+        refractionStrength: 1.25,
+        edgeCurvePower: 0.28,
+        chromaticAberration: 3.5,
+        specularIntensity: 0.72,
+        tintColor: '#ffffff',
+        tintOpacity: 0.08,
+        saturation: 1.4,
+        brightness: 1.06,
+        shadowOpacity: 0.28
+      }
+    },
+    frosted: {
+      name: 'Frosted Mist',
+      values: {
+        blurRadiusPx: 22,
+        edgeMapStart: 0.72,
+        edgeMapMaxPx: 48,
+        refractionStrength: 0.75,
+        edgeCurvePower: 0.42,
+        chromaticAberration: 1.0,
+        specularIntensity: 0.42,
+        tintColor: '#1a1d26',
+        tintOpacity: 0.32,
+        saturation: 1.25,
+        brightness: 1.0,
+        shadowOpacity: 0.36
+      }
+    },
+    prism: {
+      name: 'Liquid Prism',
+      values: {
+        blurRadiusPx: 7,
+        edgeMapStart: 0.95,
+        edgeMapMaxPx: 0,
+        refractionStrength: 1.55,
+        edgeCurvePower: 0.25,
+        chromaticAberration: 6.0,
+        specularIntensity: 0.8,
+        tintColor: '#0e1320',
+        tintOpacity: 0.16,
+        saturation: 1.65,
+        brightness: 1.08,
+        shadowOpacity: 0.3
+      }
+    },
+    obsidian: {
+      name: 'Dark Obsidian',
+      values: {
+        blurRadiusPx: 14,
+        edgeMapStart: 0.8,
+        edgeMapMaxPx: 60,
+        refractionStrength: 0.9,
+        edgeCurvePower: 0.35,
+        chromaticAberration: 1.5,
+        specularIntensity: 0.48,
+        tintColor: '#07080c',
+        tintOpacity: 0.48,
+        saturation: 1.15,
+        brightness: 0.92,
+        shadowOpacity: 0.45
+      }
+    }
+  };
+
+  function clamp(n, min, max, fallback) {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return fallback;
+    return Math.min(max, Math.max(min, v));
+  }
+
+  function sanitizeHexColor(hex, fallback) {
+    if (typeof hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(hex.trim())) {
+      return hex.trim().toLowerCase();
+    }
+    return fallback;
+  }
+
+  function hexToRgb01(hex) {
+    const clean = sanitizeHexColor(hex, '#14161c').slice(1);
+    return [
+      parseInt(clean.slice(0, 2), 16) / 255,
+      parseInt(clean.slice(2, 4), 16) / 255,
+      parseInt(clean.slice(4, 6), 16) / 255
+    ];
+  }
+
+  function mergeSettings(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const srcTargets = src.targets && typeof src.targets === 'object' ? src.targets : {};
+
+    return {
+      enabled: typeof src.enabled === 'boolean' ? src.enabled : DEFAULT_SETTINGS.enabled,
+      language: ['vi', 'en', 'ja', 'zh', 'ko'].includes(src.language)
+        ? src.language
+        : DEFAULT_SETTINGS.language,
+      blurRadiusPx: clamp(src.blurRadiusPx, 0, 40, DEFAULT_SETTINGS.blurRadiusPx),
+      edgeMapStart: clamp(src.edgeMapStart, 0, 1, DEFAULT_SETTINGS.edgeMapStart),
+      edgeMapMaxPx: clamp(src.edgeMapMaxPx, 0, 120, DEFAULT_SETTINGS.edgeMapMaxPx),
+      refractionStrength: clamp(src.refractionStrength, 0, 2, DEFAULT_SETTINGS.refractionStrength),
+      edgeCurvePower: clamp(src.edgeCurvePower, 0.15, 1, DEFAULT_SETTINGS.edgeCurvePower),
+      chromaticAberration: clamp(src.chromaticAberration, 0, 10, DEFAULT_SETTINGS.chromaticAberration),
+      specularIntensity: clamp(src.specularIntensity, 0, 1, DEFAULT_SETTINGS.specularIntensity),
+      tintColor: sanitizeHexColor(src.tintColor, DEFAULT_SETTINGS.tintColor),
+      tintOpacity: clamp(src.tintOpacity, 0, 0.75, DEFAULT_SETTINGS.tintOpacity),
+      saturation: clamp(src.saturation, 0.5, 2.2, DEFAULT_SETTINGS.saturation),
+      brightness: clamp(src.brightness, 0.6, 1.5, DEFAULT_SETTINGS.brightness),
+      shadowOpacity: clamp(src.shadowOpacity, 0, 0.8, DEFAULT_SETTINGS.shadowOpacity),
+      iconOpacity: clamp(src.iconOpacity, 0.2, 1.0, DEFAULT_SETTINGS.iconOpacity),
+      blendMode: ['plus-lighter', 'screen', 'normal'].includes(src.blendMode)
+        ? src.blendMode
+        : DEFAULT_SETTINGS.blendMode,
+      playButtonPosition: ['center', 'bottom'].includes(src.playButtonPosition)
+        ? src.playButtonPosition
+        : DEFAULT_SETTINGS.playButtonPosition,
+      centerSeekSeconds: [5, 10, 15, 30].includes(Number(src.centerSeekSeconds))
+        ? Number(src.centerSeekSeconds)
+        : DEFAULT_SETTINGS.centerSeekSeconds,
+      autoBorderRadius: typeof src.autoBorderRadius === 'boolean' ? src.autoBorderRadius : DEFAULT_SETTINGS.autoBorderRadius,
+      borderRadiusPx: clamp(src.borderRadiusPx, 0, 40, DEFAULT_SETTINGS.borderRadiusPx),
+      shapePaddingPx: clamp(src.shapePaddingPx, -4, 6, DEFAULT_SETTINGS.shapePaddingPx),
+      rightControlsMode: ['grouped', 'split', 'individual'].includes(src.rightControlsMode)
+        ? src.rightControlsMode
+        : DEFAULT_SETTINGS.rightControlsMode,
+      targets: {
+        playControls: typeof srcTargets.playControls === 'boolean' ? srcTargets.playControls : DEFAULT_SETTINGS.targets.playControls,
+        volume: typeof srcTargets.volume === 'boolean' ? srcTargets.volume : DEFAULT_SETTINGS.targets.volume,
+        time: typeof srcTargets.time === 'boolean' ? srcTargets.time : DEFAULT_SETTINGS.targets.time,
+        chapter: typeof srcTargets.chapter === 'boolean' ? srcTargets.chapter : DEFAULT_SETTINGS.targets.chapter,
+        rightControls: typeof srcTargets.rightControls === 'boolean' ? srcTargets.rightControls : DEFAULT_SETTINGS.targets.rightControls,
+        settingsPopup: typeof srcTargets.settingsPopup === 'boolean' ? srcTargets.settingsPopup : DEFAULT_SETTINGS.targets.settingsPopup
+      },
+      blurDownscale: src.blurDownscale === 1 ? 1 : 0.5,
+      maxDpr: clamp(src.maxDpr, 1, 2, DEFAULT_SETTINGS.maxDpr)
+    };
+  }
+
+  function sanitizeProfileName(name, fallback = 'Hồ sơ mới') {
+    if (typeof name !== 'string') return fallback;
+    const trimmed = name.trim().replace(/\s+/g, ' ').slice(0, 36);
+    return trimmed || fallback;
+  }
+
+  function sanitizeProfilesStore(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const rawItems = Array.isArray(src.items) ? src.items : [];
+    const seen = new Set();
+    const items = [];
+
+    for (const entry of rawItems) {
+      if (!entry || typeof entry !== 'object') continue;
+      const id =
+        typeof entry.id === 'string' && entry.id.trim()
+          ? entry.id.trim()
+          : `prof_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      items.push({
+        id,
+        name: sanitizeProfileName(entry.name, `Hồ sơ ${items.length + 1}`),
+        updatedAt: Number.isFinite(Number(entry.updatedAt)) ? Number(entry.updatedAt) : Date.now(),
+        settings: mergeSettings(entry.settings)
+      });
+    }
+
+    const activeProfileId =
+      typeof src.activeProfileId === 'string' && seen.has(src.activeProfileId)
+        ? src.activeProfileId
+        : null;
+
+    return { activeProfileId, items };
+  }
+
+  function createProfileId() {
+    return `prof_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  window.YTLiquidGlassConfig = {
+    STORAGE_KEY: 'yt_liquid_glass_settings_v1',
+    PROFILES_STORAGE_KEY: 'yt_liquid_glass_profiles_v1',
+    DEFAULT_SETTINGS,
+    PRESETS,
+    mergeSettings,
+    hexToRgb01,
+    sanitizeProfileName,
+    sanitizeProfilesStore,
+    createProfileId
+  };
+})();

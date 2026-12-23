@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube Liquid Glass</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Header -->
+    <header class="header">
+      <div class="brand">
+        <img class="brand-icon" src="../icons/icon48.png" alt="" />
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1 class="brand-title">Liquid Glass</h1>
+            <span class="badge">WebGL</span>
+          </div>
+          <div class="status-line" id="statusLine">
+            <span class="status-dot" id="statusDot"></span>
+            <span id="statusText" data-i18n="statusChecking">Đang kiểm tra tab YouTube…</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <select id="languageSelect" class="lang-select" data-i18n-title="langTitle" title="Đổi ngôn ngữ giao diện" aria-label="Language">
+          <option value="vi">Tiếng Việt</option>
+          <option value="en">English</option>
+          <option value="ja">日本語</option>
+          <option value="zh">中文</option>
+          <option value="ko">한국어</option>
+        </select>
+
+        <label class="switch" data-i18n-title="toggleTitle" title="Bật / tắt hiệu ứng Liquid Glass">
+          <input type="checkbox" id="enabledToggle" checked />
+          <span class="switch-track"></span>
+        </label>
+      </div>
+    </header>
+
+    <!-- Live WebGL Preview Stage -->
+    <section class="preview-card" id="previewCard" data-i18n-title="previewTitle" title="Di chuột qua để xem khúc xạ kính theo thời gian thực">
+      <canvas id="previewBgCanvas" class="preview-layer"></canvas>
+      <canvas id="previewGlCanvas" class="preview-layer"></canvas>
+      <div class="preview-ui">
+        <div class="preview-center" id="previewCenter">
+          <div class="pv-pill pv-center-seek" data-pv="seek-back">
+            <svg viewBox="0 0 28 28" width="16" height="16" fill="none">
+              <path d="M13.5 6.0 A 8.5 8.5 0 1 1 6.7 10.1" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+              <polyline points="14.8,3.1 11.1,6.0 14.8,8.9" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+              <text id="pvSeekBackLabel" x="14" y="18.1" text-anchor="middle" fill="currentColor" font-size="8.6" font-weight="700">10</text>
+            </svg>
+          </div>
+          <div class="pv-pill pv-center-play" data-pv="center-play">
+            <svg viewBox="0 0 28 28" width="19" height="19" fill="currentColor">
+              <rect x="7" y="5.5" width="4.8" height="17" rx="1.8"></rect>
+              <rect x="16.2" y="5.5" width="4.8" height="17" rx="1.8"></rect>
+            </svg>
+          </div>
+          <div class="pv-pill pv-center-seek" data-pv="seek-fwd">
+            <svg viewBox="0 0 28 28" width="16" height="16" fill="none">
+              <path d="M14.5 6.0 A 8.5 8.5 0 1 0 21.3 10.1" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
+              <polyline points="13.2,3.1 16.9,6.0 13.2,8.9" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+              <text id="pvSeekFwdLabel" x="14" y="18.1" text-anchor="middle" fill="currentColor" font-size="8.6" font-weight="700">10</text>
+            </svg>
+          </div>
+        </div>
+        <div class="preview-bottom">
+          <div class="preview-progress">
+            <div class="preview-progress-fill"></div>
+            <div class="preview-progress-knob"></div>
+          </div>
+          <div class="preview-controls" id="previewControls">
+            <div class="pv-left">
+              <div class="pv-pill pv-circle" id="pvBottomPlay" data-pv="play">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor">
+                  <rect x="6" y="5" width="4" height="14" rx="1"></rect>
+                  <rect x="14" y="5" width="4" height="14" rx="1"></rect>
+                </svg>
+              </div>
+              <div class="pv-pill pv-circle" data-pv="volume">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor">
+                  <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02z"></path>
+                </svg>
+              </div>
+              <div class="pv-pill pv-time" data-pv="time">0:59 / 2:00</div>
+            </div>
+            <div class="pv-pill pv-right" data-pv="right">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+                <path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.48.48 0 0 0-.48.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87a.48.48 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"></path>
+              </svg>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+                <path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"></path>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Presets -->
+    <section class="presets" id="presetsBar">
+      <button type="button" class="preset-chip" data-preset="ios26">iOS 26 Clear</button>
+      <button type="button" class="preset-chip" data-preset="crystal">Pure Crystal</button>
+      <button type="button" class="preset-chip" data-preset="frosted">Frosted</button>
+      <button type="button" class="preset-chip" data-preset="prism">Liquid Prism</button>
+      <button type="button" class="preset-chip" data-preset="obsidian">Obsidian</button>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="optics" data-i18n="tabOptics">Quang học</button>
+      <button type="button" class="tab-btn" data-tab="material" data-i18n="tabMaterial">Vật liệu</button>
+      <button type="button" class="tab-btn" data-tab="shapes" data-i18n="tabShapes">Hình dáng</button>
+      <button type="button" class="tab-btn" data-tab="profiles" data-i18n="tabProfiles">Hồ sơ</button>
+    </nav>
+
+    <!-- Tab Panels -->
+    <main class="panels" id="controlsContainer">
+      <!-- Tab 1: Optics / Liquid Glass Shader Params -->
+      <div class="tab-panel active" data-panel="optics">
+        <div class="control-row">
+          <div class="control-head">
+            <label for="blurRadiusPx" data-i18n="lblBlurRadius">Blur Radius (Làm mờ)</label>
+            <span class="val" id="val_blurRadiusPx">10 px</span>
+          </div>
+          <input type="range" id="blurRadiusPx" min="0" max="40" step="1" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="edgeMapStart" data-i18n="lblEdgeRefraction">Edge Refraction (Vùng khúc xạ viền)</label>
+            <span class="val" id="val_edgeMapStart">0.85</span>
+          </div>
+          <input type="range" id="edgeMapStart" min="0" max="1" step="0.01" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="refractionStrength" data-i18n="lblRefractionStrength">Refraction Strength (Độ cong thấu kính)</label>
+            <span class="val" id="val_refractionStrength">1.00</span>
+          </div>
+          <input type="range" id="refractionStrength" min="0" max="2" step="0.02" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="edgeCurvePower" data-i18n="lblLensCurvature">Lens Curvature (Độ gắt mép kính)</label>
+            <span class="val" id="val_edgeCurvePower">0.33</span>
+          </div>
+          <input type="range" id="edgeCurvePower" min="0.15" max="1" step="0.01" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="edgeMapMaxPx" data-i18n="lblEdgeMapCap">Edge Map Cap (Giới hạn dịch chuyển)</label>
+            <span class="val" id="val_edgeMapMaxPx">Tự động</span>
+          </div>
+          <input type="range" id="edgeMapMaxPx" min="0" max="120" step="2" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="chromaticAberration" data-i18n="lblChromaticAberration">Chromatic Aberration (Tán sắc RGB)</label>
+            <span class="val" id="val_chromaticAberration">2.2 px</span>
+          </div>
+          <input type="range" id="chromaticAberration" min="0" max="10" step="0.1" />
+        </div>
+      </div>
+
+      <!-- Tab 2: Material & Lighting -->
+      <div class="tab-panel" data-panel="material">
+        <div class="control-row">
+          <div class="control-head">
+            <label for="specularIntensity" data-i18n="lblSpecularRim">Specular Rim (Viền sáng Fresnel)</label>
+            <span class="val" id="val_specularIntensity">55%</span>
+          </div>
+          <input type="range" id="specularIntensity" min="0" max="1" step="0.01" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="tintOpacity" data-i18n="lblGlassTint">Glass Tint (Màu &amp; độ phủ kính)</label>
+            <div class="tint-inline">
+              <input type="color" id="tintColor" data-i18n-title="titleTintColor" title="Chọn màu phủ kính" />
+              <span class="val" id="val_tintOpacity">22%</span>
+            </div>
+          </div>
+          <input type="range" id="tintOpacity" min="0" max="0.75" step="0.01" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="saturation" data-i18n="lblSaturation">Vibrancy / Saturation (Độ rực màu)</label>
+            <span class="val" id="val_saturation">130%</span>
+          </div>
+          <input type="range" id="saturation" min="0.5" max="2.2" step="0.05" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="brightness" data-i18n="lblBrightness">Brightness (Độ sáng qua kính)</label>
+            <span class="val" id="val_brightness">102%</span>
+          </div>
+          <input type="range" id="brightness" min="0.6" max="1.5" step="0.02" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="shadowOpacity" data-i18n="lblDropShadow">Drop Shadow (Bóng đổ khung kính)</label>
+            <span class="val" id="val_shadowOpacity">32%</span>
+          </div>
+          <input type="range" id="shadowOpacity" min="0" max="0.8" step="0.02" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="iconOpacity" data-i18n="lblIconOpacity">Độ mờ Icon &amp; Timeline</label>
+            <span class="val" id="val_iconOpacity">75%</span>
+          </div>
+          <input type="range" id="iconOpacity" min="0.2" max="1" step="0.01" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label data-i18n="lblBlendMode">Chế độ hòa trộn Icon &amp; Timeline</label>
+          </div>
+          <div class="segmented" id="blendMode">
+            <button type="button" class="seg-btn" data-value="plus-lighter" data-i18n="optBlendAdd">Add</button>
+            <button type="button" class="seg-btn" data-value="screen" data-i18n="optBlendScreen">Screen</button>
+            <button type="button" class="seg-btn" data-value="normal" data-i18n="optBlendNormal">Thường</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Shapes, Targets & Performance -->
+      <div class="tab-panel" data-panel="shapes">
+        <div class="control-row">
+          <div class="control-head">
+            <label data-i18n="lblPlayPos">Vị trí nút Play / Pause</label>
+          </div>
+          <div class="segmented" id="playButtonPosition">
+            <button type="button" class="seg-btn" data-value="center" data-i18n="optPosCenter">Giữa video (+ Tua)</button>
+            <button type="button" class="seg-btn" data-value="bottom" data-i18n="optPosBottom">Dưới thanh điều khiển</button>
+          </div>
+        </div>
+
+        <div class="control-row" id="centerSeekRow">
+          <div class="control-head">
+            <label data-i18n="lblSeekStep">Bước tua nhanh / chậm (2 nút cạnh giữa)</label>
+          </div>
+          <div class="segmented" id="centerSeekSeconds">
+            <button type="button" class="seg-btn" data-value="5">5s</button>
+            <button type="button" class="seg-btn" data-value="10">10s</button>
+            <button type="button" class="seg-btn" data-value="15">15s</button>
+            <button type="button" class="seg-btn" data-value="30">30s</button>
+          </div>
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="borderRadiusPx" data-i18n="lblBorderRadius">Bo góc (Border Radius)</label>
+            <div class="tint-inline">
+              <label class="mini-check">
+                <input type="checkbox" id="autoBorderRadius" />
+                <span data-i18n="lblAutoCheck">Tự động</span>
+              </label>
+              <span class="val" id="val_borderRadiusPx">Tự động</span>
+            </div>
+          </div>
+          <input type="range" id="borderRadiusPx" min="0" max="40" step="1" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="shapePaddingPx" data-i18n="lblShapePadding">Mở rộng khung bo (Shape Padding)</label>
+            <span class="val" id="val_shapePaddingPx">0 px</span>
+          </div>
+          <input type="range" id="shapePaddingPx" min="-4" max="6" step="0.5" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label data-i18n="lblRightStyle">Kiểu cụm điều khiển phải</label>
+          </div>
+          <div class="segmented" id="rightControlsMode">
+            <button type="button" class="seg-btn" data-value="grouped" data-i18n="optRightGrouped">Gộp 1 thanh</button>
+            <button type="button" class="seg-btn" data-value="split" data-i18n="optRightSplit">Tách nhóm</button>
+            <button type="button" class="seg-btn" data-value="individual" data-i18n="optRightIndividual">Từng nút</button>
+          </div>
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label data-i18n="lblTargets">Áp dụng lên các thành phần</label>
+          </div>
+          <div class="targets-grid">
+            <label class="check-tile"><input type="checkbox" id="target_playControls" /><span data-i18n="targetPlay">Play / Prev / Next</span></label>
+            <label class="check-tile"><input type="checkbox" id="target_volume" /><span data-i18n="targetVolume">Âm lượng</span></label>
+            <label class="check-tile"><input type="checkbox" id="target_time" /><span data-i18n="targetTime">Thời gian</span></label>
+            <label class="check-tile"><input type="checkbox" id="target_chapter" /><span data-i18n="targetChapter">Tên chương</span></label>
+            <label class="check-tile"><input type="checkbox" id="target_rightControls" /><span data-i18n="targetRight">Điều khiển phải</span></label>
+            <label class="check-tile"><input type="checkbox" id="target_settingsPopup" /><span data-i18n="targetPopup">Cài đặt &amp; Chuột phải</span></label>
+          </div>
+        </div>
+
+        <div class="perf-row">
+          <div class="perf-col">
+            <div class="perf-label" data-i18n="lblBlurQuality">Chất lượng Blur</div>
+            <div class="segmented" id="blurDownscale">
+              <button type="button" class="seg-btn" data-value="0.5" data-i18n="optBlurFast">Nhanh</button>
+              <button type="button" class="seg-btn" data-value="1" data-i18n="optBlurSharp">Siêu nét</button>
+            </div>
+          </div>
+          <div class="perf-col">
+            <div class="perf-label" data-i18n="lblDpr">Độ phân giải (DPR)</div>
+            <div class="segmented" id="maxDpr">
+              <button type="button" class="seg-btn" data-value="1">1x</button>
+              <button type="button" class="seg-btn" data-value="1.5">1.5x</button>
+              <button type="button" class="seg-btn" data-value="2">2x</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 4: Config Profiles Manager -->
+      <div class="tab-panel" data-panel="profiles">
+        <div class="profile-create-row">
+          <input
+            type="text"
+            id="profileNameInput"
+            class="profile-input"
+            maxlength="36"
+            data-i18n-placeholder="profilePlaceholder"
+            placeholder="Tên hồ sơ mới (VD: Xem Anime, Mờ nhẹ…)"
+            autocomplete="off"
+          />
+          <button type="button" class="profile-save-btn" id="createProfileBtn" data-i18n="btnSaveNew">+ Lưu mới</button>
+        </div>
+
+        <div class="profile-active-bar" id="activeProfileBar" hidden>
+          <div class="profile-active-info">
+            <span class="profile-active-label" data-i18n="lblActiveProfile">Đang dùng:</span>
+            <strong id="activeProfileName"></strong>
+          </div>
+          <button type="button" class="profile-mini-btn accent" id="updateActiveProfileBtn" data-i18n="btnUpdate" data-i18n-title="titleUpdateActive" title="Lưu đè thông số hiện tại vào hồ sơ này">
+            Cập nhật
+          </button>
+        </div>
+
+        <div class="profiles-list" id="profilesList"></div>
+
+        <div class="profile-io-row">
+          <button type="button" class="profile-io-btn" id="exportProfilesBtn" data-i18n="btnExportJson">Xuất JSON</button>
+          <label class="profile-io-btn" for="importProfilesInput">
+            <span data-i18n="btnImportJson">Nhập JSON</span>
+            <input type="file" id="importProfilesInput" accept="application/json,.json" hidden />
+          </label>
+        </div>
+
+        <div class="profile-feedback" id="profileFeedback" aria-live="polite"></div>
+      </div>
+    </main>
+
+    <!-- GitHub Update Bar -->
+    <section class="update-bar" id="updateBar">
+      <div class="update-row">
+        <div class="update-meta">
+          <span class="ver-pill" id="verPill">v1.0.0</span>
+          <span class="update-status" id="updateStatus"></span>
+        </div>
+        <div class="update-actions">
+          <button type="button" class="update-dl-btn" id="updateDownloadBtn" hidden></button>
+          <button type="button" class="update-check-btn" id="updateCheckBtn"></button>
+        </div>
+      </div>
+      <div class="update-hint" id="updateHint" hidden></div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+      <span class="footer-note" data-i18n="footerNote">Cập nhật trực tiếp trên YouTube</span>
+      <button type="button" class="reset-btn" id="resetBtn" data-i18n="btnReset">Đặt lại mặc định</button>
+    </footer>
+  </div>
+
+  <script src="../src/defaults.js"></script>
+  <script src="../src/i18n.js"></script>
+  <script src="../src/webgl-renderer.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

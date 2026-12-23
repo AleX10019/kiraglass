@@ -1,0 +1,1027 @@
+(() => {
+  'use strict';
+
+  const {
+    STORAGE_KEY,
+    PROFILES_STORAGE_KEY,
+    DEFAULT_SETTINGS,
+    PRESETS,
+    mergeSettings,
+    sanitizeProfileName,
+    sanitizeProfilesStore,
+    createProfileId
+  } = window.YTLiquidGlassConfig;
+  const { createLiquidGlassRenderer } = window.YTLiquidGlassRenderer;
+  const { t: i18nT, normalizeLanguage } = window.YTLiquidGlassI18n;
+
+  let settings = mergeSettings(DEFAULT_SETTINGS);
+  const tr = (key, vars) => i18nT(settings.language, key, vars);
+  let profilesStore = sanitizeProfilesStore(null);
+  let editingProfileId = null;
+  let pendingDeleteId = null;
+  let pendingDeleteTimer = null;
+  let feedbackTimer = null;
+  let saveTimer = null;
+
+  // DOM references
+  const enabledToggle = document.getElementById('enabledToggle');
+  const languageSelect = document.getElementById('languageSelect');
+  const controlsContainer = document.getElementById('controlsContainer');
+  const previewCard = document.getElementById('previewCard');
+  const previewBgCanvas = document.getElementById('previewBgCanvas');
+  const previewGlCanvas = document.getElementById('previewGlCanvas');
+  const presetsBar = document.getElementById('presetsBar');
+  const statusDot = document.getElementById('statusDot');
+  const statusText = document.getElementById('statusText');
+  const resetBtn = document.getElementById('resetBtn');
+  const updateBar = document.getElementById('updateBar');
+  const verPill = document.getElementById('verPill');
+  const updateStatus = document.getElementById('updateStatus');
+  const updateCheckBtn = document.getElementById('updateCheckBtn');
+  const updateDownloadBtn = document.getElementById('updateDownloadBtn');
+  const updateHint = document.getElementById('updateHint');
+  const currentVersion = (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getManifest)
+    ? chrome.runtime.getManifest().version
+    : '1.0.0';
+  let updateState = null;
+
+  // Profile manager DOM references
+  const profileNameInput = document.getElementById('profileNameInput');
+  const createProfileBtn = document.getElementById('createProfileBtn');
+  const activeProfileBar = document.getElementById('activeProfileBar');
+  const activeProfileName = document.getElementById('activeProfileName');
+  const updateActiveProfileBtn = document.getElementById('updateActiveProfileBtn');
+  const profilesList = document.getElementById('profilesList');
+  const exportProfilesBtn = document.getElementById('exportProfilesBtn');
+  const importProfilesInput = document.getElementById('importProfilesInput');
+  const profileFeedback = document.getElementById('profileFeedback');
+
+  const SLIDERS = [
+    { key: 'blurRadiusPx', fmt: (v) => `${Math.round(v)} px` },
+    { key: 'edgeMapStart', fmt: (v) => v.toFixed(2) },
+    { key: 'refractionStrength', fmt: (v) => v.toFixed(2) },
+    { key: 'edgeCurvePower', fmt: (v) => v.toFixed(2) },
+    { key: 'edgeMapMaxPx', fmt: (v) => (v <= 0 ? tr('valAuto') : `${Math.round(v)} px`) },
+    { key: 'chromaticAberration', fmt: (v) => `${v.toFixed(1)} px` },
+    { key: 'specularIntensity', fmt: (v) => `${Math.round(v * 100)}%` },
+    { key: 'tintOpacity', fmt: (v) => `${Math.round(v * 100)}%` },
+    { key: 'saturation', fmt: (v) => `${Math.round(v * 100)}%` },
+    { key: 'brightness', fmt: (v) => `${Math.round(v * 100)}%` },
+    { key: 'shadowOpacity', fmt: (v) => `${Math.round(v * 100)}%` },
+    { key: 'iconOpacity', fmt: (v) => `${Math.round(v * 100)}%` },
+    { key: 'borderRadiusPx', fmt: (v) => (settings.autoBorderRadius ? tr('valAuto') : `${Math.round(v)} px`) },
+    { key: 'shapePaddingPx', fmt: (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)} px` }
+  ];
+
+  const TARGET_KEYS = [
+    'playControls',
+    'volume',
+    'time',
+    'chapter',
+    'rightControls',
+    'settingsPopup'
+  ];
+
+  // ---------------------------------------------------------------------------
+  // Live Mini WebGL Preview inside Popup (uses exact same WebGL engine!)
+  // ---------------------------------------------------------------------------
+
+  let previewRenderer = null;
+  let previewPhase = 0;
+  let pointerOffsetX = 0;
+  let previewRaf = null;
+
+  function drawPreviewBackdrop(ctx, w, h, phase) {
+    // Rich dark YouTube-video-like scene with crisp geometric grid & vivid glow waves
+    // so the user clearly sees blur, refraction bending, chromatic dispersion, and specular rim!
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#0f172a');
+    grad.addColorStop(0.5, '#1e1b4b');
+    grad.addColorStop(1, '#090d16');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Animated vibrant light orbs (simulating bright colorful video scenes)
+    const orbs = [
+      { x: w * (0.2 + 0.14 * Math.sin(phase * 0.8 + pointerOffsetX)), y: h * 0.65, r: 70, c1: 'rgba(255, 65, 115, 0.92)', c2: 'rgba(255, 65, 115, 0)' },
+      { x: w * (0.55 + 0.16 * Math.cos(phase * 0.65 + pointerOffsetX)), y: h * 0.55, r: 82, c1: 'rgba(56, 189, 248, 0.88)', c2: 'rgba(56, 189, 248, 0)' },
+      { x: w * (0.85 + 0.12 * Math.sin(phase * 0.9 - pointerOffsetX)), y: h * 0.7, r: 68, c1: 'rgba(168, 85, 247, 0.9)', c2: 'rgba(168, 85, 247, 0)' }
+    ];
+    for (const o of orbs) {
+      const rg = ctx.createRadialGradient(o.x, o.y, 4, o.x, o.y, o.r);
+      rg.addColorStop(0, o.c1);
+      rg.addColorStop(1, o.c2);
+      ctx.fillStyle = rg;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // Crisp grid lines (just like the user's screenshot!) so lens bending along edges pops unmistakably
+    const shiftX = ((phase * 18 + pointerOffsetX * 60) % 20 + 20) % 20;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = -20 + shiftX; x < w + 20; x += 20) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+    }
+    for (let y = 10; y < h; y += 20) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+    }
+    ctx.stroke();
+
+    // High-contrast diagonal ribbon across the pill line
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.82);
+    ctx.bezierCurveTo(
+      w * 0.3,
+      h * (0.42 + 0.15 * Math.sin(phase + pointerOffsetX)),
+      w * 0.7,
+      h * (0.92 - 0.15 * Math.cos(phase)),
+      w,
+      h * 0.52
+    );
+    ctx.stroke();
+  }
+
+  function initPreview() {
+    try {
+      previewRenderer = createLiquidGlassRenderer(previewGlCanvas);
+    } catch (_err) {
+      previewRenderer = null;
+      return;
+    }
+
+    previewCard.addEventListener('pointermove', (e) => {
+      const rect = previewCard.getBoundingClientRect();
+      const norm = (e.clientX - rect.left) / Math.max(1, rect.width) - 0.5;
+      pointerOffsetX = norm * 2.2;
+    });
+
+    const tickPreview = () => {
+      previewRaf = window.requestAnimationFrame(tickPreview);
+      previewPhase += 0.015;
+
+      const rect = previewCard.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.max(1, Math.round(rect.width));
+      const h = Math.max(1, Math.round(rect.height));
+
+      if (previewBgCanvas.width !== Math.round(w * dpr) || previewBgCanvas.height !== Math.round(h * dpr)) {
+        previewBgCanvas.width = Math.round(w * dpr);
+        previewBgCanvas.height = Math.round(h * dpr);
+      }
+
+      const ctx = previewBgCanvas.getContext('2d');
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      drawPreviewBackdrop(ctx, w, h, previewPhase);
+      ctx.restore();
+
+      if (!previewRenderer) return;
+      if (!settings.enabled) {
+        previewRenderer.clear();
+        return;
+      }
+
+      const pillEls = previewCard.querySelectorAll('.pv-pill');
+      const pills = [];
+      for (const el of pillEls) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 6 || r.height < 6) continue;
+        const pad = settings.shapePaddingPx * 0.5;
+        pills.push({
+          x: r.left - rect.left - pad,
+          y: r.top - rect.top - pad,
+          width: Math.max(12, r.width + pad * 2),
+          height: Math.max(12, r.height + pad * 2),
+          borderRadius: (r.height + pad * 2) * 0.5
+        });
+      }
+
+      previewRenderer.updateSource(previewBgCanvas);
+      previewRenderer.resize(w, h, dpr, settings.blurDownscale);
+      previewRenderer.render({
+        dpr,
+        canvasRect: { left: 0, top: 0, width: w, height: h },
+        videoRect: { left: 0, top: 0, width: w, height: h },
+        pills,
+        settings
+      });
+    };
+
+    previewRaf = window.requestAnimationFrame(tickPreview);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Sync Settings with YouTube Tabs & Storage
+  // ---------------------------------------------------------------------------
+
+  function broadcastToYouTubeTabs(nextSettings) {
+    if (typeof chrome === 'undefined' || !chrome.tabs) return;
+    chrome.tabs.query({ url: '*://*.youtube.com/*' }, (tabs) => {
+      if (chrome.runtime.lastError || !tabs) return;
+      for (const tab of tabs) {
+        if (typeof tab.id !== 'number') continue;
+        chrome.tabs.sendMessage(
+          tab.id,
+          { type: 'YT_LG_UPDATE_SETTINGS', settings: nextSettings },
+          () => {
+            // Ignore tabs where content script hasn't loaded yet
+            void chrome.runtime.lastError;
+          }
+        );
+      }
+    });
+  }
+
+  function persistSettingsDebounced(nextSettings) {
+    if (saveTimer) window.clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => {
+      saveTimer = null;
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
+        chrome.storage.sync.set({ [STORAGE_KEY]: nextSettings });
+      }
+    }, 160);
+  }
+
+  function commitSettings(mutator) {
+    mutator(settings);
+    settings = mergeSettings(settings);
+    renderUI();
+    broadcastToYouTubeTabs(settings);
+    persistSettingsDebounced(settings);
+  }
+
+  function checkActiveTabStatus() {
+    if (typeof chrome === 'undefined' || !chrome.tabs) {
+      statusDot.className = 'status-dot';
+      statusText.textContent = tr('statusLocal');
+      return;
+    }
+
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const tab = tabs && tabs[0];
+      if (!tab || !tab.url || !tab.url.includes('youtube.com')) {
+        statusDot.className = 'status-dot';
+        statusText.textContent = tr('statusOpenYt');
+        return;
+      }
+
+      if (!settings.enabled) {
+        statusDot.className = 'status-dot off';
+        statusText.textContent = tr('statusPaused');
+        return;
+      }
+
+      chrome.tabs.sendMessage(tab.id, { type: 'YT_LG_PING' }, (res) => {
+        if (chrome.runtime.lastError || !res) {
+          statusDot.className = 'status-dot off';
+          statusText.textContent = tr('statusReloadYt');
+          return;
+        }
+        if (res.players > 0) {
+          statusDot.className = 'status-dot live';
+          statusText.textContent = tr('statusRunning', { count: res.players });
+        } else {
+          statusDot.className = 'status-dot live';
+          statusText.textContent = tr('statusReady');
+        }
+      });
+    });
+  }
+
+  function applyTranslations() {
+    const lang = normalizeLanguage(settings.language);
+    document.documentElement.lang = lang;
+    if (languageSelect) languageSelect.value = lang;
+
+    for (const el of document.querySelectorAll('[data-i18n]')) {
+      const key = el.dataset.i18n;
+      if (key) el.textContent = tr(key);
+    }
+    for (const el of document.querySelectorAll('[data-i18n-title]')) {
+      const key = el.dataset.i18nTitle;
+      if (key) el.title = tr(key);
+    }
+    for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
+      const key = el.dataset.i18nPlaceholder;
+      if (key) el.placeholder = tr(key);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI Rendering & Event Bindings
+  // ---------------------------------------------------------------------------
+
+  function detectActivePreset() {
+    for (const [id, preset] of Object.entries(PRESETS)) {
+      let match = true;
+      for (const [k, v] of Object.entries(preset.values)) {
+        if (typeof v === 'number') {
+          if (Math.abs((settings[k] ?? 0) - v) > 0.015) {
+            match = false;
+            break;
+          }
+        } else if (settings[k] !== v) {
+          match = false;
+          break;
+        }
+      }
+      if (match) return id;
+    }
+    return null;
+  }
+
+  function renderUpdateBar() {
+    if (!updateBar) return;
+    if (verPill) verPill.textContent = `v${currentVersion}`;
+    if (updateCheckBtn) {
+      updateCheckBtn.textContent = updateState && updateState.checking ? tr('updateChecking') : tr('updateCheck');
+      updateCheckBtn.disabled = Boolean(updateState && updateState.checking);
+    }
+
+    updateBar.classList.remove('has-update');
+    if (updateStatus) updateStatus.className = 'update-status';
+    if (updateDownloadBtn) updateDownloadBtn.hidden = true;
+    if (updateHint) updateHint.hidden = true;
+
+    if (!updateState || updateState.checking) {
+      if (updateStatus) updateStatus.textContent = updateState && updateState.checking ? tr('updateChecking') : '';
+      return;
+    }
+
+    if (updateState.hasUpdate && updateState.latestVersion) {
+      updateBar.classList.add('has-update');
+      if (updateStatus) updateStatus.textContent = tr('updateAvailable', { ver: updateState.latestVersion });
+      if (updateDownloadBtn) {
+        updateDownloadBtn.textContent = tr('updateDownload', { ver: updateState.latestVersion });
+        updateDownloadBtn.hidden = false;
+      }
+      if (updateHint) {
+        updateHint.textContent = tr('updateHint');
+        updateHint.hidden = false;
+      }
+    } else if (updateState.ok) {
+      if (updateStatus) {
+        updateStatus.textContent = tr('updateUpToDate', { ver: currentVersion });
+        updateStatus.classList.add('is-ok');
+      }
+    } else if (updateStatus) {
+      updateStatus.textContent = tr('updateError');
+      updateStatus.classList.add('is-err');
+    }
+  }
+
+  function requestUpdateCheck(force) {
+    if (typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) return;
+    if (force) {
+      updateState = { checking: true };
+      renderUpdateBar();
+    }
+    chrome.runtime.sendMessage({ type: 'YT_LG_CHECK_UPDATE', force: Boolean(force) }, (res) => {
+      if (chrome.runtime.lastError || !res) {
+        if (force) {
+          updateState = { ok: false, hasUpdate: false };
+          renderUpdateBar();
+        }
+        return;
+      }
+      updateState = res;
+      renderUpdateBar();
+    });
+  }
+
+  function renderUI() {
+    applyTranslations();
+    renderUpdateBar();
+    enabledToggle.checked = settings.enabled;
+    controlsContainer.classList.toggle('is-disabled', !settings.enabled);
+    previewCard.classList.toggle('disabled-state', !settings.enabled);
+    previewCard.classList.toggle('center-play-mode', settings.playButtonPosition === 'center');
+    previewCard.classList.toggle('bottom-play-mode', settings.playButtonPosition !== 'center');
+    previewCard.style.setProperty('--pv-ui-opacity', String(settings.iconOpacity));
+    previewCard.style.setProperty('--pv-ui-blend', settings.blendMode);
+
+    const pvSeekBackLabel = document.getElementById('pvSeekBackLabel');
+    const pvSeekFwdLabel = document.getElementById('pvSeekFwdLabel');
+    if (pvSeekBackLabel) pvSeekBackLabel.textContent = String(settings.centerSeekSeconds);
+    if (pvSeekFwdLabel) pvSeekFwdLabel.textContent = String(settings.centerSeekSeconds);
+
+    const centerSeekRow = document.getElementById('centerSeekRow');
+    if (centerSeekRow) {
+      centerSeekRow.classList.toggle('is-dimmed', settings.playButtonPosition !== 'center');
+    }
+
+    for (const { key, fmt } of SLIDERS) {
+      const input = document.getElementById(key);
+      const valEl = document.getElementById(`val_${key}`);
+      if (input) input.value = String(settings[key]);
+      if (valEl) valEl.textContent = fmt(settings[key]);
+    }
+
+    const tintColor = document.getElementById('tintColor');
+    if (tintColor) tintColor.value = settings.tintColor;
+
+    const autoRadius = document.getElementById('autoBorderRadius');
+    const radiusSlider = document.getElementById('borderRadiusPx');
+    if (autoRadius) autoRadius.checked = settings.autoBorderRadius;
+    if (radiusSlider) radiusSlider.disabled = settings.autoBorderRadius;
+
+    for (const key of TARGET_KEYS) {
+      const cb = document.getElementById(`target_${key}`);
+      if (cb) cb.checked = Boolean(settings.targets[key]);
+    }
+
+    // Segmented buttons
+    const syncSegmented = (containerId, activeVal) => {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      for (const btn of el.querySelectorAll('.seg-btn')) {
+        btn.classList.toggle('active', btn.dataset.value === String(activeVal));
+      }
+    };
+    syncSegmented('playButtonPosition', settings.playButtonPosition);
+    syncSegmented('centerSeekSeconds', settings.centerSeekSeconds);
+    syncSegmented('rightControlsMode', settings.rightControlsMode);
+    syncSegmented('blendMode', settings.blendMode);
+    syncSegmented('blurDownscale', settings.blurDownscale);
+    syncSegmented('maxDpr', settings.maxDpr);
+
+    // Preset & custom profile chips highlight
+    renderQuickProfileChips();
+    const activePreset = profilesStore.activeProfileId ? null : detectActivePreset();
+    for (const btn of presetsBar.querySelectorAll('.preset-chip[data-preset]')) {
+      btn.classList.toggle('active', btn.dataset.preset === activePreset);
+    }
+    for (const btn of presetsBar.querySelectorAll('.preset-chip[data-profile-id]')) {
+      btn.classList.toggle('active', btn.dataset.profileId === profilesStore.activeProfileId);
+    }
+
+    renderProfilesManager();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Config Profiles Storage, Quick Chips & Manager UI
+  // ---------------------------------------------------------------------------
+
+  function showProfileFeedback(msg, isError = false) {
+    if (!profileFeedback) return;
+    profileFeedback.textContent = msg;
+    profileFeedback.classList.toggle('error', isError);
+    if (feedbackTimer) window.clearTimeout(feedbackTimer);
+    feedbackTimer = window.setTimeout(() => {
+      profileFeedback.textContent = '';
+      profileFeedback.classList.remove('error');
+    }, 2600);
+  }
+
+  function loadProfilesStore(cb) {
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get([PROFILES_STORAGE_KEY], (res) => {
+        profilesStore = sanitizeProfilesStore(res ? res[PROFILES_STORAGE_KEY] : null);
+        cb();
+      });
+    } else {
+      try {
+        const raw = window.localStorage.getItem(PROFILES_STORAGE_KEY);
+        profilesStore = sanitizeProfilesStore(raw ? JSON.parse(raw) : null);
+      } catch (_err) {
+        profilesStore = sanitizeProfilesStore(null);
+      }
+      cb();
+    }
+  }
+
+  function saveProfilesStore() {
+    profilesStore = sanitizeProfilesStore(profilesStore);
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.set({ [PROFILES_STORAGE_KEY]: profilesStore });
+    } else {
+      try {
+        window.localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(profilesStore));
+      } catch (_err) {
+        // Ignore
+      }
+    }
+  }
+
+  function cloneSettingsSnapshot(src) {
+    return mergeSettings(JSON.parse(JSON.stringify(src)));
+  }
+
+  function formatProfileSummary(cfg) {
+    const blendLabel =
+      cfg.blendMode === 'plus-lighter'
+        ? tr('optBlendAdd')
+        : cfg.blendMode === 'screen'
+          ? tr('optBlendScreen')
+          : tr('optBlendNormal');
+    const posLabel = cfg.playButtonPosition === 'center' ? tr('summaryPosCenter') : tr('summaryPosBottom');
+    return `Blur ${Math.round(cfg.blurRadiusPx)}px · Edge ${cfg.edgeMapStart.toFixed(2)} · ${blendLabel} ${Math.round(cfg.iconOpacity * 100)}% · ${posLabel}`;
+  }
+
+  function applyProfileById(id) {
+    const found = profilesStore.items.find((p) => p.id === id);
+    if (!found) return;
+    const currentLang = settings.language;
+    profilesStore.activeProfileId = found.id;
+    saveProfilesStore();
+
+    settings = cloneSettingsSnapshot(found.settings);
+    settings.language = currentLang;
+    settings.enabled = true;
+    renderUI();
+    broadcastToYouTubeTabs(settings);
+    persistSettingsDebounced(settings);
+    showProfileFeedback(tr('msgProfileApplied', { name: found.name }));
+  }
+
+  function createNewProfile(rawName) {
+    const fallback = tr('defaultProfileName', { n: profilesStore.items.length + 1 });
+    const name = sanitizeProfileName(rawName, fallback);
+    const id = createProfileId();
+    const item = {
+      id,
+      name,
+      updatedAt: Date.now(),
+      settings: cloneSettingsSnapshot(settings)
+    };
+    profilesStore.items.unshift(item);
+    profilesStore.activeProfileId = id;
+    saveProfilesStore();
+    if (profileNameInput) profileNameInput.value = '';
+    renderUI();
+    showProfileFeedback(tr('msgProfileCreated', { name }));
+  }
+
+  function updateProfileById(id) {
+    const found = profilesStore.items.find((p) => p.id === id);
+    if (!found) return;
+    found.settings = cloneSettingsSnapshot(settings);
+    found.updatedAt = Date.now();
+    profilesStore.activeProfileId = found.id;
+    saveProfilesStore();
+    renderUI();
+    showProfileFeedback(tr('msgProfileUpdated', { name: found.name }));
+  }
+
+  function renameProfileById(id, newName) {
+    const found = profilesStore.items.find((p) => p.id === id);
+    if (!found) return;
+    found.name = sanitizeProfileName(newName, found.name);
+    found.updatedAt = Date.now();
+    editingProfileId = null;
+    saveProfilesStore();
+    renderUI();
+    showProfileFeedback(tr('msgProfileRenamed', { name: found.name }));
+  }
+
+  function deleteProfileById(id) {
+    const idx = profilesStore.items.findIndex((p) => p.id === id);
+    if (idx < 0) return;
+    const removed = profilesStore.items[idx];
+    profilesStore.items.splice(idx, 1);
+    if (profilesStore.activeProfileId === id) {
+      profilesStore.activeProfileId = null;
+    }
+    pendingDeleteId = null;
+    editingProfileId = null;
+    saveProfilesStore();
+    renderUI();
+    showProfileFeedback(tr('msgProfileDeleted', { name: removed.name }));
+  }
+
+  function renderQuickProfileChips() {
+    if (!presetsBar) return;
+    for (const old of presetsBar.querySelectorAll('.preset-chip[data-profile-id]')) {
+      old.remove();
+    }
+    const firstBuiltIn = presetsBar.firstChild;
+    for (const prof of profilesStore.items) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'preset-chip is-profile';
+      chip.dataset.profileId = prof.id;
+      chip.textContent = `★ ${prof.name}`;
+      chip.title = tr('titleChipProfile', { name: prof.name });
+      chip.addEventListener('click', () => applyProfileById(prof.id));
+      presetsBar.insertBefore(chip, firstBuiltIn);
+    }
+  }
+
+  function renderProfilesManager() {
+    if (!profilesList) return;
+
+    const activeProf = profilesStore.items.find((p) => p.id === profilesStore.activeProfileId) || null;
+    if (activeProfileBar && activeProfileName) {
+      activeProfileBar.hidden = !activeProf;
+      if (activeProf) activeProfileName.textContent = activeProf.name;
+    }
+
+    profilesList.innerHTML = '';
+
+    if (profilesStore.items.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'profiles-empty';
+      empty.textContent = tr('profilesEmpty');
+      profilesList.appendChild(empty);
+      return;
+    }
+
+    for (const prof of profilesStore.items) {
+      const card = document.createElement('div');
+      card.className = 'profile-card';
+      if (prof.id === profilesStore.activeProfileId) card.classList.add('active');
+
+      const main = document.createElement('div');
+      main.className = 'profile-main';
+
+      if (editingProfileId === prof.id) {
+        const renameInput = document.createElement('input');
+        renameInput.type = 'text';
+        renameInput.className = 'profile-rename-input';
+        renameInput.maxLength = 36;
+        renameInput.value = prof.name;
+
+        let committed = false;
+        const finishRename = (save) => {
+          if (committed) return;
+          committed = true;
+          if (save) renameProfileById(prof.id, renameInput.value);
+          else {
+            editingProfileId = null;
+            renderProfilesManager();
+          }
+        };
+
+        renameInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            finishRename(true);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            finishRename(false);
+          }
+        });
+        renameInput.addEventListener('blur', () => finishRename(true));
+        main.appendChild(renameInput);
+        window.setTimeout(() => {
+          renameInput.focus();
+          renameInput.select();
+        }, 0);
+      } else {
+        const title = document.createElement('div');
+        title.className = 'profile-name';
+        title.textContent = prof.name;
+
+        const meta = document.createElement('div');
+        meta.className = 'profile-meta';
+        meta.textContent = formatProfileSummary(prof.settings);
+
+        main.appendChild(title);
+        main.appendChild(meta);
+        main.title = tr('titleApplyProfile');
+        main.addEventListener('click', () => applyProfileById(prof.id));
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'profile-actions';
+
+      const updBtn = document.createElement('button');
+      updBtn.type = 'button';
+      updBtn.className = 'profile-mini-btn';
+      updBtn.textContent = tr('btnCardSave');
+      updBtn.title = tr('titleSaveOverwrite');
+      updBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        updateProfileById(prof.id);
+      });
+
+      const renBtn = document.createElement('button');
+      renBtn.type = 'button';
+      renBtn.className = 'profile-mini-btn';
+      renBtn.textContent = tr('btnCardRename');
+      renBtn.title = tr('titleRenameProfile');
+      renBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        editingProfileId = editingProfileId === prof.id ? null : prof.id;
+        pendingDeleteId = null;
+        renderProfilesManager();
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      const isConfirming = pendingDeleteId === prof.id;
+      delBtn.className = `profile-mini-btn danger${isConfirming ? ' confirming' : ''}`;
+      delBtn.textContent = isConfirming ? tr('btnCardConfirmDel') : '✕';
+      delBtn.title = isConfirming ? tr('titleConfirmDelete') : tr('titleDeleteProfile');
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (pendingDeleteId === prof.id) {
+          if (pendingDeleteTimer) window.clearTimeout(pendingDeleteTimer);
+          deleteProfileById(prof.id);
+        } else {
+          pendingDeleteId = prof.id;
+          if (pendingDeleteTimer) window.clearTimeout(pendingDeleteTimer);
+          pendingDeleteTimer = window.setTimeout(() => {
+            pendingDeleteId = null;
+            renderProfilesManager();
+          }, 3000);
+          renderProfilesManager();
+        }
+      });
+
+      actions.appendChild(updBtn);
+      actions.appendChild(renBtn);
+      actions.appendChild(delBtn);
+
+      card.appendChild(main);
+      card.appendChild(actions);
+      profilesList.appendChild(card);
+    }
+  }
+
+  function exportProfilesJson() {
+    const payload = {
+      app: 'YouTube Liquid Glass',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      currentSettings: cloneSettingsSnapshot(settings),
+      activeProfileId: profilesStore.activeProfileId,
+      items: profilesStore.items
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'youtube-liquid-glass-profiles.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showProfileFeedback(tr('msgExported', { count: profilesStore.items.length }));
+  }
+
+  function importProfilesJson(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        let importedCount = 0;
+
+        if (parsed && Array.isArray(parsed.items)) {
+          const clean = sanitizeProfilesStore(parsed);
+          const existingById = new Map(profilesStore.items.map((p) => [p.id, p]));
+          for (const item of clean.items) {
+            if (existingById.has(item.id)) {
+              const target = existingById.get(item.id);
+              target.name = item.name;
+              target.settings = item.settings;
+              target.updatedAt = Date.now();
+            } else {
+              profilesStore.items.unshift(item);
+            }
+            importedCount++;
+          }
+          if (importedCount === 0 && parsed.currentSettings) {
+            createNewProfile(tr('importedProfileName'));
+            return;
+          }
+          saveProfilesStore();
+          renderUI();
+          showProfileFeedback(tr('msgImportedCount', { count: importedCount }));
+        } else if (parsed && typeof parsed === 'object' && ('blurRadiusPx' in parsed || 'edgeMapStart' in parsed)) {
+          const currentLang = settings.language;
+          const singleSettings = mergeSettings(parsed);
+          const item = {
+            id: createProfileId(),
+            name: sanitizeProfileName(file.name.replace(/\.json$/i, ''), tr('importedProfileName')),
+            updatedAt: Date.now(),
+            settings: singleSettings
+          };
+          profilesStore.items.unshift(item);
+          profilesStore.activeProfileId = item.id;
+          saveProfilesStore();
+          settings = cloneSettingsSnapshot(singleSettings);
+          settings.language = currentLang;
+          settings.enabled = true;
+          renderUI();
+          broadcastToYouTubeTabs(settings);
+          persistSettingsDebounced(settings);
+          showProfileFeedback(tr('msgImportedApplied', { name: item.name }));
+        } else {
+          showProfileFeedback(tr('msgInvalidJson'), true);
+        }
+      } catch (_err) {
+        showProfileFeedback(tr('msgReadError'), true);
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function bindEvents() {
+    // Master toggle
+    enabledToggle.addEventListener('change', () => {
+      commitSettings((s) => {
+        s.enabled = enabledToggle.checked;
+      });
+      checkActiveTabStatus();
+    });
+
+    // Language selector
+    if (languageSelect) {
+      languageSelect.addEventListener('change', () => {
+        commitSettings((s) => {
+          s.language = normalizeLanguage(languageSelect.value);
+        });
+        checkActiveTabStatus();
+      });
+    }
+
+    // Tabs
+    for (const btn of document.querySelectorAll('.tab-btn')) {
+      btn.addEventListener('click', () => {
+        const targetTab = btn.dataset.tab;
+        for (const b of document.querySelectorAll('.tab-btn')) {
+          b.classList.toggle('active', b.dataset.tab === targetTab);
+        }
+        for (const p of document.querySelectorAll('.tab-panel')) {
+          p.classList.toggle('active', p.dataset.panel === targetTab);
+        }
+      });
+    }
+
+    // Built-in Presets
+    for (const btn of document.querySelectorAll('.preset-chip[data-preset]')) {
+      btn.addEventListener('click', () => {
+        const preset = PRESETS[btn.dataset.preset];
+        if (!preset) return;
+        profilesStore.activeProfileId = null;
+        saveProfilesStore();
+        commitSettings((s) => {
+          Object.assign(s, preset.values);
+          s.enabled = true;
+        });
+      });
+    }
+
+    // Config Profiles actions
+    if (createProfileBtn) {
+      createProfileBtn.addEventListener('click', () => {
+        createNewProfile(profileNameInput ? profileNameInput.value : '');
+      });
+    }
+    if (profileNameInput) {
+      profileNameInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          createNewProfile(profileNameInput.value);
+        }
+      });
+    }
+    if (updateActiveProfileBtn) {
+      updateActiveProfileBtn.addEventListener('click', () => {
+        if (profilesStore.activeProfileId) {
+          updateProfileById(profilesStore.activeProfileId);
+        }
+      });
+    }
+    if (exportProfilesBtn) {
+      exportProfilesBtn.addEventListener('click', exportProfilesJson);
+    }
+    if (importProfilesInput) {
+      importProfilesInput.addEventListener('change', () => {
+        const file = importProfilesInput.files && importProfilesInput.files[0];
+        if (file) importProfilesJson(file);
+        importProfilesInput.value = '';
+      });
+    }
+
+    // Sliders
+    for (const { key } of SLIDERS) {
+      const input = document.getElementById(key);
+      if (!input) continue;
+      input.addEventListener('input', () => {
+        commitSettings((s) => {
+          s[key] = Number(input.value);
+        });
+      });
+    }
+
+    // Tint Color
+    const tintColor = document.getElementById('tintColor');
+    if (tintColor) {
+      tintColor.addEventListener('input', () => {
+        commitSettings((s) => {
+          s.tintColor = tintColor.value;
+        });
+      });
+    }
+
+    // Auto border radius
+    const autoRadius = document.getElementById('autoBorderRadius');
+    if (autoRadius) {
+      autoRadius.addEventListener('change', () => {
+        commitSettings((s) => {
+          s.autoBorderRadius = autoRadius.checked;
+        });
+      });
+    }
+
+    // Target checkboxes
+    for (const key of TARGET_KEYS) {
+      const cb = document.getElementById(`target_${key}`);
+      if (!cb) continue;
+      cb.addEventListener('change', () => {
+        commitSettings((s) => {
+          s.targets[key] = cb.checked;
+        });
+      });
+    }
+
+    // Segmented controls
+    const bindSegmented = (containerId, assignFn) => {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      for (const btn of el.querySelectorAll('.seg-btn')) {
+        btn.addEventListener('click', () => {
+          commitSettings((s) => assignFn(s, btn.dataset.value));
+        });
+      }
+    };
+    bindSegmented('playButtonPosition', (s, v) => {
+      s.playButtonPosition = v;
+    });
+    bindSegmented('centerSeekSeconds', (s, v) => {
+      s.centerSeekSeconds = Number(v);
+    });
+    bindSegmented('rightControlsMode', (s, v) => {
+      s.rightControlsMode = v;
+    });
+    bindSegmented('blendMode', (s, v) => {
+      s.blendMode = v;
+    });
+    bindSegmented('blurDownscale', (s, v) => {
+      s.blurDownscale = Number(v);
+    });
+    bindSegmented('maxDpr', (s, v) => {
+      s.maxDpr = Number(v);
+    });
+
+    // GitHub update check & download
+    if (updateCheckBtn) {
+      updateCheckBtn.addEventListener('click', () => requestUpdateCheck(true));
+    }
+    if (updateDownloadBtn) {
+      updateDownloadBtn.addEventListener('click', () => {
+        const url = (updateState && (updateState.downloadUrl || updateState.releaseUrl))
+          || 'https://github.com/AleX10019/youtube-liquid-glass-extension/releases';
+        if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
+          chrome.tabs.create({ url });
+        } else {
+          window.open(url, '_blank', 'noopener');
+        }
+      });
+    }
+
+    // Reset button (preserve current UI language)
+    resetBtn.addEventListener('click', () => {
+      const currentLang = settings.language;
+      profilesStore.activeProfileId = null;
+      saveProfilesStore();
+      settings = mergeSettings({ ...DEFAULT_SETTINGS, language: currentLang });
+      renderUI();
+      broadcastToYouTubeTabs(settings);
+      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
+        chrome.storage.sync.set({ [STORAGE_KEY]: settings });
+      }
+    });
+  }
+
+  // Bootstrap
+  bindEvents();
+  const finishBootstrap = () => {
+    renderUI();
+    checkActiveTabStatus();
+    initPreview();
+    requestUpdateCheck(false);
+  };
+
+  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
+    chrome.storage.sync.get([STORAGE_KEY], (res) => {
+      settings = mergeSettings(res ? res[STORAGE_KEY] : DEFAULT_SETTINGS);
+      loadProfilesStore(finishBootstrap);
+    });
+  } else {
+    loadProfilesStore(finishBootstrap);
+  }
+
+  window.addEventListener('unload', () => {
+    if (previewRaf) window.cancelAnimationFrame(previewRaf);
+    if (previewRenderer) previewRenderer.dispose();
+  });
+})();
