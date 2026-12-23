@@ -13,10 +13,24 @@
   will-change: transform, opacity;
 }
 
-.html5-video-player.yt-lg-active.ytp-autohide .yt-lg-canvas,
-.html5-video-player.yt-lg-active.ytp-autohide-active .yt-lg-canvas {
+.html5-video-player.yt-lg-active.ytp-autohide .yt-lg-canvas {
   opacity: 0 !important;
   transition: opacity 0.25s cubic-bezier(0.4, 0, 1, 1);
+}
+
+/* Synchronized fade during iOS-style fly-out bounce when controls auto-hide */
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .yt-lg-canvas,
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .yt-lg-center-canvas,
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-chrome-bottom {
+  opacity: var(--yt-lg-exit-opacity, 1) !important;
+  transition: none !important;
+  pointer-events: none !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .yt-lg-center-controls {
+  opacity: calc(var(--yt-lg-ui-opacity, 0.75) * var(--yt-lg-exit-opacity, 1)) !important;
+  transition: none !important;
+  pointer-events: none !important;
 }
 
 /* Additive ("Add" / plus-lighter) blend mode on the entire control bar + timeline */
@@ -88,35 +102,12 @@
   box-shadow: none !important;
 }
 
-/* Crisp perfectly circular hover highlight on control bar buttons (never oval or coloring HD badge ::after) */
-.html5-video-player.yt-lg-active .ytp-chrome-controls .ytp-button:not(.ytp-autonav-toggle-button):not(.ytp-chapter-title) {
-  position: relative !important;
-}
-
-.html5-video-player.yt-lg-active .ytp-chrome-controls .ytp-button:not(.ytp-autonav-toggle-button):not(.ytp-chapter-title)::before {
-  content: "" !important;
-  position: absolute !important;
-  left: 50% !important;
-  top: 50% !important;
-  right: auto !important;
-  bottom: auto !important;
-  width: 34px !important;
-  height: 34px !important;
-  margin: 0 !important;
-  transform: translate(-50%, -50%) !important;
-  border-radius: 50% !important;
-  background-color: transparent !important;
-  pointer-events: none !important;
-  transition: background-color 0.14s ease !important;
-}
-
-.html5-video-player.yt-lg-active.ytp-big-mode .ytp-chrome-controls .ytp-button:not(.ytp-autonav-toggle-button):not(.ytp-chapter-title)::before {
-  width: 42px !important;
-  height: 42px !important;
-}
-
+/* Disable flat circular hover background on control bar buttons so WebGL Liquid Glass Fresnel shines cleanly */
+.html5-video-player.yt-lg-active .ytp-chrome-controls .ytp-button:not(.ytp-autonav-toggle-button):not(.ytp-chapter-title)::before,
 .html5-video-player.yt-lg-active .ytp-chrome-controls .ytp-button:not(.ytp-autonav-toggle-button):not(.ytp-chapter-title):hover::before {
-  background-color: rgba(255, 255, 255, 0.18) !important;
+  background-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
 }
 
 /* ============================================================================
@@ -132,7 +123,7 @@
   display: block !important;
   user-select: none !important;
   opacity: 0;
-  transition: opacity 0.1s cubic-bezier(0, 0, 0.2, 1);
+  transition: opacity 0.05s ease-out;
   will-change: transform, opacity;
 }
 
@@ -166,16 +157,26 @@ html.yt-lg-popup-glass .ytp-contextmenu {
   box-shadow: none !important;
   border-radius: 20px !important;
   overflow: hidden !important;
+  clip-path: inset(0 round 20px) !important;
+  will-change: transform;
 }
 
 .html5-video-player.yt-lg-active.yt-lg-popup-glass .ytp-popup.ytp-settings-menu {
   z-index: 62 !important;
 }
 
+/* Keep Settings menu painted during its 250ms downward 3D drop-close animation (non-blocking) */
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu.yt-lg-popup-closing {
+  display: block !important;
+  visibility: visible !important;
+  pointer-events: none !important;
+}
+
 .html5-video-player.yt-lg-active.yt-lg-popup-glass.ytp-big-mode .ytp-popup.ytp-settings-menu,
 .html5-video-player.yt-lg-active.yt-lg-popup-glass.ytp-big-mode .ytp-popup.ytp-contextmenu,
 .html5-video-player.yt-lg-active.yt-lg-popup-glass.ytp-big-mode .ytp-contextmenu {
   border-radius: 24px !important;
+  clip-path: inset(0 round 24px) !important;
 }
 
 html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu::before,
@@ -204,10 +205,91 @@ html.yt-lg-popup-glass .ytp-contextmenu .ytp-panel-menu {
   text-shadow: none !important;
 }
 
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel-menu,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu .ytp-panel-menu,
+html.yt-lg-popup-glass .ytp-contextmenu .ytp-panel-menu {
+  display: block !important;
+  box-sizing: border-box !important;
+  padding: 6px 0 !important;
+}
+
+/* Full-capsule (pill) hover shapes inside Liquid Glass Settings & Context menus */
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-menuitem,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu .ytp-menuitem,
+html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem {
+  display: flex !important;
+  align-items: center !important;
+  width: auto !important;
+  margin: 0 6px !important;
+  padding: 0 6px 0 10px !important;
+  box-sizing: border-box !important;
+  border-radius: 999px !important;
+  overflow: hidden !important;
+  transition: background-color 0.14s ease !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-popup-glass.ytp-big-mode .ytp-popup.ytp-settings-menu .ytp-menuitem,
+.html5-video-player.yt-lg-active.yt-lg-popup-glass.ytp-big-mode .ytp-popup.ytp-contextmenu .ytp-menuitem,
+.html5-video-player.yt-lg-active.yt-lg-popup-glass.ytp-big-mode .ytp-contextmenu .ytp-menuitem {
+  width: auto !important;
+  margin: 0 7px !important;
+  padding: 0 10px 0 13px !important;
+  border-radius: 999px !important;
+}
+
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-menuitem::before,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu .ytp-menuitem::before,
+html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem::before {
+  border-radius: 999px !important;
+}
+
+/* Give Settings menu slightly more breathing room so long values + chevron '>' never crowd */
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-menuitem-icon,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu .ytp-menuitem-icon,
+html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem-icon {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex: 0 0 24px !important;
+  width: 24px !important;
+  min-width: 24px !important;
+  padding: 0 !important;
+  margin-right: 7px !important;
+}
+
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-menuitem:not([role="menuitemradio"]) .ytp-menuitem-label,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu .ytp-menuitem-label,
+html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem-label {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  padding: 0 6px 0 0 !important;
+}
+
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-menuitem[role="menuitemradio"] .ytp-menuitem-label {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  padding-right: 6px !important;
+}
+
+/* Preserve YouTube's native right padding on .ytp-menuitem-content so the '>' chevron never overlaps text */
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-menuitem-content,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu .ytp-menuitem-content,
+html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem-content {
+  flex: 0 0 auto !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  padding-left: 4px !important;
+}
+
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-menuitem[aria-haspopup="true"] .ytp-menuitem-content {
+  padding-right: 26px !important;
+  background-position: right 6px center !important;
+}
+
 html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-menuitem:hover,
 html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu .ytp-menuitem:hover,
 html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem:hover {
-  background-color: rgba(255, 255, 255, 0.12) !important;
+  background-color: rgba(255, 255, 255, 0.14) !important;
 }
 
 /* ============================================================================
@@ -326,7 +408,6 @@ html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem:hover {
 
 /* Hide center controls cleanly on autohide, unstarted video, ads, or tiny players */
 .html5-video-player.yt-lg-active.ytp-autohide .yt-lg-center-canvas,
-.html5-video-player.yt-lg-active.ytp-autohide-active .yt-lg-center-canvas,
 .html5-video-player.yt-lg-active.unstarted-mode .yt-lg-center-canvas,
 .html5-video-player.yt-lg-active.ad-showing .yt-lg-center-canvas,
 .html5-video-player.yt-lg-active.yt-lg-center-hidden .yt-lg-center-canvas {
@@ -335,7 +416,6 @@ html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem:hover {
 }
 
 .html5-video-player.yt-lg-active.ytp-autohide .yt-lg-center-controls,
-.html5-video-player.yt-lg-active.ytp-autohide-active .yt-lg-center-controls,
 .html5-video-player.yt-lg-active.unstarted-mode .yt-lg-center-controls,
 .html5-video-player.yt-lg-active.ad-showing .yt-lg-center-controls,
 .html5-video-player.yt-lg-active.yt-lg-center-hidden .yt-lg-center-controls {
@@ -345,7 +425,6 @@ html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem:hover {
 }
 
 .html5-video-player.yt-lg-active.ytp-autohide .yt-lg-center-btn,
-.html5-video-player.yt-lg-active.ytp-autohide-active .yt-lg-center-btn,
 .html5-video-player.yt-lg-active.unstarted-mode .yt-lg-center-btn,
 .html5-video-player.yt-lg-active.ad-showing .yt-lg-center-btn,
 .html5-video-player.yt-lg-active.yt-lg-center-hidden .yt-lg-center-btn {
@@ -375,7 +454,7 @@ html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem:hover {
 }
 
 .yt-lg-center-btn:hover {
-  background-color: rgba(255, 255, 255, 0.14) !important;
+  background-color: transparent !important;
 }
 
 .yt-lg-center-btn.yt-lg-center-play {

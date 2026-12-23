@@ -141,6 +141,7 @@ uniform sampler2D u_blurTex;
 uniform vec2 u_canvasSize;
 uniform vec2 u_pillTopLeft;
 uniform vec2 u_pillSize;
+uniform vec2 u_pillScale;
 uniform float u_dpr;
 
 uniform float u_edgeMapStartPx;
@@ -158,6 +159,7 @@ uniform float u_brightness;
 uniform float u_shadowOpacity;
 uniform vec2 u_pointerCanvasPx;
 uniform float u_pointerActive;
+uniform vec2 u_clickCanvasPx;
 uniform float u_clickPulse;
 
 // Signed distance to a rounded rectangle centered at origin.
@@ -221,12 +223,20 @@ float roundBoxOppositeDistance(vec2 p, vec2 halfSize, float r, vec2 n) {
 void main() {
   vec2 halfSize = 0.5 * u_pillSize;
   vec2 p = v_localPx - halfSize;
-  float r = clamp(u_borderRadiusPx, 0.0, min(halfSize.x, halfSize.y));
+  vec2 sc = max(u_pillScale, vec2(0.05));
+  vec2 baseHalf = halfSize / sc;
+  vec2 pBase = p / sc;
+  float r = clamp(u_borderRadiusPx, 0.0, min(baseHalf.x, baseHalf.y));
 
-  float sdf = sdRoundBox(p, halfSize, r);
+  float sdfBase = sdRoundBox(pBase, baseHalf, r);
+  vec2 nBase = roundBoxOutwardNormal(pBase, baseHalf, r);
+  vec2 scaledGrad = nBase / sc;
+  float gradLen = max(1e-4, length(scaledGrad));
+  float sdf = sdfBase / gradLen;
 
   // Soft drop shadow slightly offset downward
-  float shadowDist = sdRoundBox(p - vec2(0.0, 1.5 * u_dpr), halfSize, r);
+  float shadowBase = sdRoundBox((p - vec2(0.0, 1.5 * u_dpr)) / sc, baseHalf, r);
+  float shadowDist = shadowBase / gradLen;
   float shadowMask = 0.0;
   if (u_shadowOpacity > 0.001 && shadowDist > -1.0) {
     float sdPos = max(0.0, shadowDist);
@@ -254,8 +264,9 @@ void main() {
     float t = (oneMinusU > 0.0) ? (1.0 - pow(oneMinusU, u_edgeCurvePower)) : 1.0;
     float q = t * t * u_refractionStrength;
 
-    vec2 n = roundBoxOutwardNormal(p, halfSize, r);
-    float maxDelta = roundBoxOppositeDistance(p, halfSize, r, n);
+    vec2 n = scaledGrad / gradLen;
+    float maxDeltaBase = roundBoxOppositeDistance(pBase, baseHalf, r, nBase);
+    float maxDelta = maxDeltaBase * length(nBase * sc);
     float cappedMaxDelta = (u_edgeMapMaxPx > 0.0) ? min(maxDelta, u_edgeMapMaxPx) : maxDelta;
     vec2 mappedP = p - n * (cappedMaxDelta * q);
 
@@ -310,32 +321,42 @@ void main() {
       vec2 cursorDir = (distCursor > 1e-3) ? (toCursor / distCursor) : vec2(0.0, -1.0);
 
       float pillMinor = min(u_pillSize.x, u_pillSize.y);
-      float cursorRadius = max(62.0 * u_dpr, pillMinor * 2.35);
+      float cursorRadius = clamp(pillMinor * 0.95, 38.0 * u_dpr, 84.0 * u_dpr);
       float dNorm = distCursor / cursorRadius;
-      float dHot = distCursor / (cursorRadius * 0.44);
-      float prox = (dNorm > 1e-4) ? exp(-pow(dNorm, 1.5)) : 1.0;
-      float hot = (dHot > 1e-4) ? exp(-pow(dHot, 1.75)) : 1.0;
+      float dHot = distCursor / (cursorRadius * 0.48);
+      float prox = (dNorm > 1e-4) ? exp(-pow(dNorm, 1.85)) : 1.0;
+      float hot = (dHot > 1e-4) ? exp(-pow(dHot, 2.0)) : 1.0;
 
       float faceCur = max(0.0, dot(n, cursorDir));
       float oppCur = max(0.0, dot(n, -cursorDir));
-      float facePow = (faceCur > 1e-4) ? pow(faceCur, 1.35) : 0.0;
-      float oppPow = (oppCur > 1e-4) ? pow(oppCur, 1.9) : 0.0;
-      float fresnelRim = (0.32 + 0.68 * facePow) * prox
-                       + 0.34 * oppPow * prox;
+      float facePow = (faceCur > 1e-4) ? pow(faceCur, 1.55) : 0.0;
+      float oppPow = (oppCur > 1e-4) ? pow(oppCur, 2.2) : 0.0;
+      float fresnelRim = (0.22 + 0.78 * facePow) * prox
+                       + 0.12 * oppPow * prox;
 
-      // Crisp specular rim + subtle inner glass refraction glow following pointer
-      float cursorSpec = rimBand * fresnelRim * 0.72
-                       + hairline * hot * 0.52
-                       + innerSheen * hot * 0.16
-                       + hot * 0.065;
-      float strength = 0.58 + 0.42 * u_specularIntensity;
+      // Localized, delicate specular rim glint following the pointer without wide bleed
+      float cursorSpec = rimBand * fresnelRim * 0.56
+                       + hairline * hot * 0.42
+                       + innerSheen * hot * 0.08
+                       + hot * 0.025;
+      float strength = 0.48 + 0.42 * u_specularIntensity;
       color += vec3(0.95, 0.98, 1.0) * cursorSpec * strength * u_pointerActive;
     }
 
-    // Subtle luminous glass flash pulse when pill is clicked/bouncing
+    // iOS 27 wide, diffused circular liquid glow centered at click / drag cursor position
     if (u_clickPulse > 0.001) {
-      float pulseSpec = rimBand * 0.55 + hairline * 0.36 + innerSheen * 0.18 + 0.055;
-      color += vec3(0.94, 0.98, 1.0) * pulseSpec * u_clickPulse;
+      vec2 fragCanvasPx = u_pillTopLeft + v_localPx;
+      float distClick = length(u_clickCanvasPx - fragCanvasPx);
+      float pillMinor = min(u_pillSize.x, u_pillSize.y);
+      float orbRadius = clamp(pillMinor * 1.48, 58.0 * u_dpr, 142.0 * u_dpr);
+      float dWide = distClick / orbRadius;
+      float dMid = distClick / (orbRadius * 0.66);
+      float orbWide = (dWide > 1e-4) ? exp(-pow(dWide, 1.42)) : 1.0;
+      float orbMid = (dMid > 1e-4) ? exp(-pow(dMid, 1.65)) : 1.0;
+      // Broad, soft glass spotlight + gentle local bevel catchlight (no harsh pinpoint dot)
+      float localRim = (rimBand * 0.52 + hairline * 0.38) * orbWide;
+      float localBody = orbWide * 0.23 + orbMid * 0.14;
+      color += vec3(0.96, 0.985, 1.0) * (localBody + localRim) * u_clickPulse;
     }
 
     color = clamp(color, 0.0, 1.0);
@@ -477,6 +498,7 @@ void main() {
       canvasSize: gl.getUniformLocation(composeProgram, 'u_canvasSize'),
       pillTopLeft: gl.getUniformLocation(composeProgram, 'u_pillTopLeft'),
       pillSize: gl.getUniformLocation(composeProgram, 'u_pillSize'),
+      pillScale: gl.getUniformLocation(composeProgram, 'u_pillScale'),
       padPx: gl.getUniformLocation(composeProgram, 'u_padPx'),
       dpr: gl.getUniformLocation(composeProgram, 'u_dpr'),
       edgeMapStartPx: gl.getUniformLocation(composeProgram, 'u_edgeMapStartPx'),
@@ -493,6 +515,7 @@ void main() {
       shadowOpacity: gl.getUniformLocation(composeProgram, 'u_shadowOpacity'),
       pointerCanvasPx: gl.getUniformLocation(composeProgram, 'u_pointerCanvasPx'),
       pointerActive: gl.getUniformLocation(composeProgram, 'u_pointerActive'),
+      clickCanvasPx: gl.getUniformLocation(composeProgram, 'u_clickCanvasPx'),
       clickPulse: gl.getUniformLocation(composeProgram, 'u_clickPulse')
     };
 
@@ -710,18 +733,33 @@ void main() {
         const hPx = pill.height * dpr;
         if (wPx < 2 || hPx < 2) continue;
 
-        const maxRadiusPx = Math.min(wPx, hPx) * 0.5;
+        const scX = pill.scaleX || 1.0;
+        const scY = pill.scaleY || 1.0;
+        const baseWPx = wPx / scX;
+        const baseHPx = hPx / scY;
+        const maxRadiusPx = Math.min(baseWPx, baseHPx) * 0.5;
         const radiusCss = s.autoBorderRadius ? pill.borderRadius : s.borderRadiusPx;
         const borderRadiusPx = Math.max(0, Math.min(maxRadiusPx, radiusCss * dpr));
         // If borderRadius is tiny (e.g., sharp corner), still allow refraction based on min half-size
-        const refRadiusPx = borderRadiusPx > 1 ? borderRadiusPx : maxRadiusPx;
+        const refRadiusPx = (borderRadiusPx > 1 ? borderRadiusPx : maxRadiusPx) * Math.min(scX, scY);
         const edgeMapStartPx = Math.min(refRadiusPx, s.edgeMapStart * refRadiusPx);
 
         gl.uniform2f(locC.pillTopLeft, pill.x * dpr, pill.y * dpr);
         gl.uniform2f(locC.pillSize, wPx, hPx);
+        gl.uniform2f(locC.pillScale, scX, scY);
         gl.uniform1f(locC.borderRadiusPx, borderRadiusPx);
         gl.uniform1f(locC.edgeMapStartPx, edgeMapStartPx);
-        gl.uniform1f(locC.clickPulse, pill.clickPulse || 0.0);
+        const clickPulse = pill.clickPulse || 0.0;
+        if (clickPulse > 0.001 && Number.isFinite(pill.clickX) && Number.isFinite(pill.clickY)) {
+          gl.uniform2f(
+            locC.clickCanvasPx,
+            (pill.clickX - params.canvasRect.left) * dpr,
+            (pill.clickY - params.canvasRect.top) * dpr
+          );
+        } else {
+          gl.uniform2f(locC.clickCanvasPx, (pill.x + pill.width * 0.5) * dpr, (pill.y + pill.height * 0.5) * dpr);
+        }
+        gl.uniform1f(locC.clickPulse, clickPulse);
 
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }

@@ -105,7 +105,8 @@
         sx: 0, vsx: 0, targetSx: 0,
         sy: 0, vsy: 0, targetSy: 0,
         startX: 0, startY: 0, dragDist: 0,
-        pressed: false, pulse: 0
+        glowX: NaN, glowY: NaN, targetGlowX: NaN, targetGlowY: NaN,
+        pressed: false, pulse: 0, targetPulse: 0
       };
       pvSprings.set(el, sp);
     }
@@ -217,6 +218,10 @@
         sp.pressed = true;
         sp.startX = e.clientX;
         sp.startY = e.clientY;
+        sp.glowX = pvPointer.targetX;
+        sp.glowY = pvPointer.targetY;
+        sp.targetGlowX = pvPointer.targetX;
+        sp.targetGlowY = pvPointer.targetY;
         sp.dragDist = 0;
         sp.target = 0.945;
         sp.vel = Math.min(sp.vel, -0.8);
@@ -224,7 +229,7 @@
         sp.targetTy = 0;
         sp.targetSx = 0;
         sp.targetSy = 0;
-        sp.pulse = 0.45;
+        sp.targetPulse = 0.86;
       }
     });
     window.addEventListener('pointermove', (e) => {
@@ -239,6 +244,8 @@
         const dy = e.clientY - sp.startY;
         const dist = Math.hypot(dx, dy);
         sp.dragDist = Math.max(sp.dragDist, dist);
+        sp.targetGlowX = pvPointer.targetX;
+        sp.targetGlowY = pvPointer.targetY;
         sp.targetTx = 14 * Math.tanh(dx / 24);
         sp.targetTy = 12 * Math.tanh(dy / 20);
         const pullX = Math.tanh(Math.abs(dx) / 42);
@@ -247,7 +254,7 @@
         sp.targetSx = 0.19 * pullX - 0.085 * pullY;
         sp.targetSy = 0.19 * pullY - 0.085 * pullX;
         sp.target = 0.945 + 0.085 * pullTotal;
-        sp.pulse = Math.max(sp.pulse, 0.35 + 0.48 * pullTotal);
+        sp.targetPulse = 0.86 + 0.14 * pullTotal;
       }
     });
     window.addEventListener('pointerup', () => {
@@ -261,9 +268,12 @@
         sp.targetTy = 0;
         sp.targetSx = 0;
         sp.targetSy = 0;
+        sp.targetPulse = 0;
         if (wasDragged) sp.vel += 1.25 * Math.min(1, sp.dragDist / 40);
-        else sp.vel = Math.max(sp.vel, 2.6);
-        sp.pulse = 1;
+        else {
+          sp.vel = Math.max(sp.vel, 2.6);
+          sp.pulse = Math.max(sp.pulse, 0.62);
+        }
       }
       pvActivePill = null;
     });
@@ -295,10 +305,14 @@
         sp.sx = Math.max(-0.22, Math.min(0.26, sp.sx + sp.vsx * dt));
         sp.vsy += (-k * (sp.sy - sp.targetSy) - d * sp.vsy) * dt;
         sp.sy = Math.max(-0.22, Math.min(0.26, sp.sy + sp.vsy * dt));
-        if (!sp.pressed) {
-          sp.pulse *= Math.exp(-7.2 * dt);
-          if (sp.pulse < 0.004) sp.pulse = 0;
+        if (Number.isFinite(sp.targetGlowX) && Number.isFinite(sp.targetGlowY)) {
+          const kGlow = 1 - Math.exp(-26 * dt);
+          sp.glowX = Number.isFinite(sp.glowX) ? sp.glowX + (sp.targetGlowX - sp.glowX) * kGlow : sp.targetGlowX;
+          sp.glowY = Number.isFinite(sp.glowY) ? sp.glowY + (sp.targetGlowY - sp.glowY) * kGlow : sp.targetGlowY;
         }
+        const kPulse = sp.pressed ? (1 - Math.exp(-13 * dt)) : (1 - Math.exp(-8.5 * dt));
+        sp.pulse += (sp.targetPulse - sp.pulse) * kPulse;
+        if (!sp.pressed && sp.pulse < 0.004) sp.pulse = 0;
         const settled =
           !sp.pressed &&
           Math.abs(sp.scale - 1) < 0.0007 && Math.abs(sp.vel) < 0.003 &&
@@ -353,6 +367,8 @@
         let sY = 1;
         let tx = 0;
         let ty = 0;
+        let clickX = NaN;
+        let clickY = NaN;
         let clickPulse = 0;
         if (sp) {
           const delta = sp.scale - 1;
@@ -362,7 +378,9 @@
           sY = Math.max(0.82, Math.min(1.26, 1 + delta + sp.sy));
           tx = sp.tx;
           ty = sp.ty;
-          clickPulse = Math.min(1, sp.pulse + Math.max(0, delta) * 3.5 + (Math.abs(sp.sx) + Math.abs(sp.sy)) * 2.2);
+          clickX = sp.glowX;
+          clickY = sp.glowY;
+          clickPulse = Math.min(1, sp.pulse);
           el.style.transformOrigin = 'center center';
           el.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${sX.toFixed(4)}, ${sY.toFixed(4)})`;
         }
@@ -373,7 +391,11 @@
           y: cy + ty - ph * 0.5,
           width: pw,
           height: ph,
-          borderRadius: Math.min(pw, ph) * 0.5,
+          scaleX: sX,
+          scaleY: sY,
+          borderRadius: Math.min(baseW, baseH) * 0.5,
+          clickX,
+          clickY,
           clickPulse
         });
       }

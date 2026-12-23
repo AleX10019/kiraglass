@@ -302,6 +302,32 @@
       this.pillSprings = new Map(); // DOM pill el -> { scale, vel, target, pressed, pulse }
       this.pressedPillEl = null;
       this.lastStepMs = 0;
+      this.lastDt = 0.016;
+      this.morphedSettingsEl = null;
+      this.observedSettingsEl = null;
+      this.settingsObserver = null;
+      this.settingsObservedNode = null;
+      this.popupAnims = new Map(); // el -> { anim, effect } (zero-lag Web Animation bypasses YT CSS transform transition)
+      this.wasSettingsOpen = false;
+      this.wasContextOpen = false;
+      this.wasControlsHidden = this.playerEl.classList.contains('ytp-autohide');
+      this.lastAutohide = this.wasControlsHidden;
+      this.controlsExit = null;
+      this.exitTransformedEls = new Set();
+      this.lastSettingsEl = null;
+      this.closingSettings = null;
+      this.popupMorph = {
+        initialized: false,
+        lastLeft: 0, lastRight: 0, lastTop: 0, lastBottom: 0,
+        // Whole-box directional momentum translation (tx, ty) + elastic stretch/squash (sx, sy) + 3D tilt bend
+        tx: 0, vtx: 0,
+        ty: 0, vty: 0,
+        sx: 0, vsx: 0,
+        sy: 0, vsy: 0,
+        rx: 0, vrx: 0,
+        ry: 0, vry: 0,
+        rz: 0, vrz: 0
+      };
 
       this.init();
     }
@@ -351,7 +377,24 @@
 
       // Observe player class changes (ytp-autohide, ytp-big-mode, ytp-delhi-modern, playing/paused)
       this.classObserver = new MutationObserver(() => {
-        this.markDirty(8);
+        this.markDirty(16);
+        // Track ONLY .ytp-autohide (NOT .ytp-autohide-active which lags ~100ms behind!) so Frame-0 is exact!
+        const autohide = this.playerEl.classList.contains('ytp-autohide');
+        const prevAutohide = this.lastAutohide;
+        this.lastAutohide = autohide;
+
+        if (!autohide && prevAutohide) {
+          // Rising edge: controls just woke up from autohide -> cancel any exit & fly straight IN at Frame 0!
+          if (this.controlsExit) {
+            this.finishControlsExit(true);
+          }
+          this.wasControlsHidden = true;
+          this.renderFrame(true);
+        } else if (autohide && !prevAutohide && !this.controlsExit && !this.isMiniplayerActive()) {
+          // Falling edge (fires ONCE per autohide transition): play bouncy iOS fly-out animation!
+          this.beginControlsExit();
+          this.renderFrame(true);
+        }
         this.ensureLoop();
       });
       this.classObserver.observe(this.playerEl, {
@@ -361,7 +404,12 @@
 
       // Observe control bar child mutations (chapters, playlist buttons, volume expansion, popup menu)
       this.controlsObserver = new MutationObserver(() => {
-        this.markDirty(10);
+        this.markDirty(12);
+        // If Settings menu JUST opened, apply Frame-0 bottom-up launch transform synchronously BEFORE browser paint!
+        const gearBtn = this.chromeControls && this.chromeControls.querySelector('.ytp-settings-button');
+        if (!this.wasSettingsOpen && gearBtn && gearBtn.getAttribute('aria-expanded') === 'true') {
+          this.renderFrame(true);
+        }
         this.ensureLoop();
       });
       this.controlsObserver.observe(this.chromeControls, {
@@ -460,9 +508,16 @@
         );
         const sp = this.getOrCreateSpring(pillEl);
         sp.pressed = true;
+        sp.popIn = false;
+        sp.unlock = false;
+        sp.delay = 0;
         sp.canDrag = !isSlider;
         sp.startX = e.clientX;
         sp.startY = e.clientY;
+        sp.glowX = e.clientX;
+        sp.glowY = e.clientY;
+        sp.targetGlowX = e.clientX;
+        sp.targetGlowY = e.clientY;
         sp.dragDist = 0;
         sp.target = 0.945;
         sp.vel = Math.min(sp.vel, -0.8);
@@ -470,7 +525,10 @@
         sp.targetTy = 0;
         sp.targetSx = 0;
         sp.targetSy = 0;
-        sp.pulse = Math.max(sp.pulse, 0.42);
+        sp.targetRx = 0;
+        sp.targetRy = 0;
+        sp.targetRz = 0;
+        sp.targetPulse = 0.86;
         this.pressedPillEl = pillEl;
         this.markDirty(36);
         this.ensureLoop();
@@ -494,6 +552,8 @@
         const dy = e.clientY - sp.startY;
         const dist = Math.hypot(dx, dy);
         sp.dragDist = Math.max(sp.dragDist, dist);
+        sp.targetGlowX = e.clientX;
+        sp.targetGlowY = e.clientY;
 
         // Smooth Apple-style rubber-band resistance (tanh never hits a harsh stop)
         const maxShiftX = 18;
@@ -509,7 +569,13 @@
         sp.targetSy = 0.19 * pullY - 0.085 * pullX;
         // Gently lifts out of pressed state into glossy stretched droplet as you tug it
         sp.target = 0.945 + 0.085 * pullTotal;
-        sp.pulse = Math.max(sp.pulse, 0.35 + 0.48 * pullTotal);
+        sp.targetPulse = 0.86 + 0.14 * pullTotal;
+        // 3D perspective tilt when dragging Settings / Context menu glass cards
+        if (this.pressedPillEl.classList.contains('ytp-popup') || this.pressedPillEl.classList.contains('ytp-contextmenu')) {
+          sp.targetRy = 10.5 * Math.tanh(dx / 65);
+          sp.targetRx = 10.5 * Math.tanh(-dy / 65);
+          sp.targetRz = 2.4 * Math.tanh(dx / 95);
+        }
 
         this.markDirty(12);
         this.ensureLoop();
@@ -529,13 +595,20 @@
           sp.targetTy = 0;
           sp.targetSx = 0;
           sp.targetSy = 0;
+          sp.targetRx = 0;
+          sp.targetRy = 0;
+          sp.targetRz = 0;
+          sp.targetPulse = 0;
           if (e.type === 'pointerup') {
+            sp.targetGlowX = e.clientX;
+            sp.targetGlowY = e.clientY;
             if (wasDragged) {
               sp.vel += 1.25 * Math.min(1, sp.dragDist / 45);
             } else {
               sp.vel = Math.max(sp.vel, 2.65);
+              // Give a quick tap enough glow to bloom smoothly even if released in < 60ms
+              sp.pulse = Math.max(sp.pulse, 0.62);
             }
-            sp.pulse = 1.0;
           }
         }
         this.pressedPillEl = null;
@@ -619,11 +692,15 @@
       // Wake popup layer immediately on right-click or dynamically inserted/toggled popups
       this.onContextMenuOpen = () => {
         this.markDirty(36);
+        queueMicrotask(() => {
+          if (!this.disposed && currentSettings.enabled) this.renderFrame(true);
+        });
         this.ensureLoop();
       };
       this.playerEl.addEventListener('contextmenu', this.onContextMenuOpen, { passive: true });
 
       this.popupChildObserver = new MutationObserver(() => {
+        this.ensureSettingsObserver();
         this.markDirty(12);
         this.ensureLoop();
       });
@@ -631,6 +708,7 @@
       this.popupChildObserver.observe(this.playerEl, {
         childList: true
       });
+      this.ensureSettingsObserver();
 
       // Fullscreen & window resize
       this.onWindowResize = () => {
@@ -790,16 +868,39 @@
       this.lastContextGeometrySig = '';
     }
 
+    ensureSettingsObserver() {
+      const sCand = this.playerEl && this.playerEl.querySelector('.ytp-popup.ytp-settings-menu');
+      if (!sCand || this.settingsObservedNode === sCand) return;
+      if (this.settingsObserver) this.settingsObserver.disconnect();
+      this.settingsObservedNode = sCand;
+      this.settingsObserver = new MutationObserver(() => {
+        if (this.disposed || !currentSettings.enabled) return;
+        this.markDirty(16);
+        // Catch Frame-0 when YouTube removes display:none BEFORE first paint (zero fade-then-jump glitch!)
+        if (!this.wasSettingsOpen && sCand.style.display !== 'none') {
+          this.renderFrame(true);
+        } else if (this.wasSettingsOpen && sCand.style.display === 'none' && !this.closingSettings) {
+          // Catch Frame-0 when YouTube closes Settings so it dives smoothly back down instead of vanishing!
+          this.beginSettingsClose(sCand);
+          this.renderFrame(true);
+        }
+        this.ensureLoop();
+      });
+      this.settingsObserver.observe(sCand, {
+        attributes: true,
+        attributeFilter: ['style', 'class']
+      });
+    }
+
     getOpenPopups() {
       if (!currentSettings.targets.settingsPopup) return { settingsEl: null, contextEl: null };
 
       // 1. Settings menu (lives inside playerEl)
-      // Do NOT wait for cs.opacity >= 0.02 — detect at Frame 0 when YouTube starts fading in!
+      // Detect at Frame 0 the exact microsecond style.display !== 'none' (do NOT wait for aria-expanded!)
+      this.ensureSettingsObserver();
       let settingsEl = null;
       const sCand = this.playerEl.querySelector('.ytp-popup.ytp-settings-menu');
-      const gearBtn = this.chromeControls && this.chromeControls.querySelector('.ytp-settings-button');
-      const gearClosed = gearBtn && gearBtn.getAttribute('aria-expanded') === 'false';
-      if (sCand && !gearClosed && sCand.style.display !== 'none') {
+      if (sCand && sCand.style.display !== 'none') {
         const cs = window.getComputedStyle(sCand);
         if (
           cs.display !== 'none' &&
@@ -828,6 +929,10 @@
             continue;
           }
           const cr = cand.getBoundingClientRect();
+          // Guard against Frame-0 unmeasured full-width contextmenu layout flash
+          if (cr.width < 80 || cr.height < 40 || cr.width > 540 || cr.height > 720) {
+            continue;
+          }
           // Verify this context menu overlaps this player (with generous edge tolerance)
           const overlaps =
             cr.right >= pRect.left - 40 &&
@@ -844,6 +949,59 @@
       return { settingsEl, contextEl };
     }
 
+    beginSettingsClose(el) {
+      if (!el || !el.isConnected) return;
+      const sp = this.pillSprings.get(el);
+      const m = this.popupMorph;
+      const startTx = (sp ? sp.tx : 0) + (m.initialized ? m.tx : 0);
+      const startTy = (sp ? sp.ty : 0) + (m.initialized ? m.ty : 0);
+      const startScale = sp ? sp.scale : 1.0;
+      const startRx = (sp ? sp.rx : 0) + (m.initialized ? m.rx : 0);
+      const startRy = (sp ? sp.ry : 0) + (m.initialized ? m.ry : 0);
+      const startRz = (sp ? sp.rz : 0) + (m.initialized ? m.rz : 0);
+
+      this.pillSprings.delete(el);
+      this.wasSettingsOpen = false;
+      this.resetPopupMorph();
+
+      el.classList.add('yt-lg-popup-closing');
+      const r = el.getBoundingClientRect();
+      const launchDist = Math.min(240, Math.max(135, Math.round((r.height || 220) * 0.72 + 48)));
+      this.closingSettings = {
+        el,
+        startMs: performance.now(),
+        duration: 315,
+        launchDist,
+        startTx,
+        startTy,
+        startScale,
+        startRx,
+        startRy,
+        startRz
+      };
+      this.markDirty(32);
+    }
+
+    finishSettingsClose(forReopen = false) {
+      const cs = this.closingSettings;
+      this.closingSettings = null;
+      if (cs && cs.el) {
+        cs.el.classList.remove('yt-lg-popup-closing');
+        cs.el.style.opacity = '';
+        if (!forReopen) {
+          this.cancelPopupTransform(cs.el);
+        }
+      }
+      if (this.popupCanvas) {
+        this.popupCanvas.style.opacity = '';
+        if (!forReopen) {
+          this.popupCanvas.style.transform = '';
+          this.popupCanvas.classList.remove('yt-lg-visible');
+          this.lastPopupGeometrySig = '';
+        }
+      }
+    }
+
     renderPopups(popups, video, videoRect, dpr, isPlaying, videoChanged) {
       const { settingsEl, contextEl } = popups || {};
       this.activeContextEl = contextEl || null;
@@ -853,13 +1011,152 @@
       const MARGIN_PX = 28;
       let changed = false;
 
-      // 1. Settings menu Liquid Glass (always display:block; toggle .yt-lg-visible for 0-lag GPU compositing!)
-      if (!settingsEl) {
-        if (this.popupCanvas) this.popupCanvas.classList.remove('yt-lg-visible');
+      // 1. Settings menu Liquid Glass (open, morphing, OR downward 3D drop-close animation!)
+      if (settingsEl && this.closingSettings) {
+        // User clicked Settings again mid-close — cancel close cleanly and launch right back up!
+        this.finishSettingsClose(true);
+      }
+
+      if (!settingsEl && this.wasSettingsOpen && this.lastSettingsEl && this.lastSettingsEl.isConnected && !this.closingSettings) {
+        this.beginSettingsClose(this.lastSettingsEl);
+      }
+
+      if (!settingsEl && this.closingSettings) {
+        const cs = this.closingSettings;
+        const el = cs.el;
+        const elapsed = performance.now() - cs.startMs;
+        const p = Math.min(1, Math.max(0, elapsed / cs.duration));
+        if (!el || !el.isConnected || p >= 1) {
+          this.finishSettingsClose(false);
+        } else if (this.ensurePopupCanvas()) {
+          changed = true;
+          // Bouncy back-in anticipation pop UP slightly (~0..24%) then snappy 3D dive straight down!
+          const c1 = 2.2;
+          const e = (c1 + 1) * p * p * p - c1 * p * p;
+          const alpha = p < 0.44 ? 1.0 : Math.max(0, 1 - Math.pow((p - 0.44) / 0.56, 1.55));
+          const tx = cs.startTx * (1 - Math.max(0, e));
+          const ty = cs.startTy + (cs.launchDist - cs.startTy) * e;
+          const sc = Math.max(0.62, cs.startScale + (0.68 - cs.startScale) * e);
+          const rx = cs.startRx + (28 - cs.startRx) * e;
+          const ry = cs.startRy + (-16 - cs.startRy) * e;
+          const rz = cs.startRz + (-4.0 - cs.startRz) * e;
+
+          const rec = this.popupAnims.get(el);
+          if (rec) rec.effect.setKeyframes([]);
+          else el.style.transform = '';
+          const r = el.getBoundingClientRect();
+          if (r.width >= 16 && r.height >= 16) {
+            const newW = r.width * sc;
+            const newH = r.height * sc;
+            const cx = r.left + r.width * 0.5 + tx;
+            const cy = r.top + r.height * 0.5 + ty;
+            const pillLeft = cx - newW * 0.5;
+            const pillTop = cy - newH * 0.5;
+            const tilt3d = `perspective(720px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg)`;
+            const orig = `${(r.width * 0.5).toFixed(1)}px ${(r.height * 0.5).toFixed(1)}px`;
+            const tr = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) ${tilt3d} scale(${sc.toFixed(4)}, ${sc.toFixed(4)})`;
+            this.setPopupTransform(el, tr, orig);
+            el.style.opacity = alpha.toFixed(3);
+
+            const offsetRefEl = this.popupCanvas.offsetParent || this.playerEl;
+            const offsetRefRect = offsetRefEl.getBoundingClientRect();
+            const pLeft = Math.floor(pillLeft - MARGIN_PX);
+            const pTop = Math.floor(pillTop - MARGIN_PX);
+            const pW = Math.ceil(newW + MARGIN_PX * 2);
+            const pH = Math.ceil(newH + MARGIN_PX * 2);
+            this.popupCanvas.style.left = `${pLeft - offsetRefRect.left}px`;
+            this.popupCanvas.style.top = `${pTop - offsetRefRect.top}px`;
+            this.popupCanvas.style.width = `${pW}px`;
+            this.popupCanvas.style.height = `${pH}px`;
+            this.popupCanvas.style.transformOrigin = 'center center';
+            this.popupCanvas.style.transform = tilt3d;
+            this.popupCanvas.style.opacity = alpha.toFixed(3);
+            this.popupCanvas.classList.add('yt-lg-visible');
+            this.lastPopupGeometrySig = '';
+
+            if (this.popupRenderer.updateSource(video)) {
+              this.popupRenderer.resize(pW, pH, dpr, currentSettings.blurDownscale);
+              this.popupRenderer.render({
+                dpr,
+                canvasRect: { left: pLeft, top: pTop, width: pW, height: pH },
+                videoRect,
+                pills: [
+                  {
+                    x: pillLeft - pLeft,
+                    y: pillTop - pTop,
+                    width: newW,
+                    height: newH,
+                    scaleX: sc,
+                    scaleY: sc,
+                    borderRadius: Math.min(Math.min(r.width, r.height) * 0.5, baseRadius),
+                    clickPulse: 0
+                  }
+                ],
+                pointer: this.pointer,
+                settings: currentSettings
+              });
+            }
+          }
+        }
+      } else if (!settingsEl) {
+        if (this.popupCanvas) {
+          this.popupCanvas.classList.remove('yt-lg-visible');
+          this.popupCanvas.style.transform = '';
+          this.popupCanvas.style.opacity = '';
+        }
         this.lastPopupGeometrySig = '';
+        this.wasSettingsOpen = false;
+        this.resetPopupMorph();
       } else if (this.ensurePopupCanvas()) {
+        this.lastSettingsEl = settingsEl;
+        this.popupCanvas.style.opacity = '';
+        settingsEl.style.opacity = '';
+        if (this.resizeObserver && this.observedSettingsEl !== settingsEl) {
+          this.resizeObserver.observe(settingsEl);
+          this.observedSettingsEl = settingsEl;
+        }
         const r = settingsEl.getBoundingClientRect();
         if (r.width >= 16 && r.height >= 16) {
+          // Trigger iOS 27 bottom-up spring launch with 3D perspective tilt & corner bend inertia
+          if (!this.wasSettingsOpen) {
+            this.wasSettingsOpen = true;
+            const launchDist = Math.min(240, Math.max(125, Math.round(r.height * 0.72 + 48)));
+            const sp = this.getOrCreateSpring(settingsEl);
+            sp.pressed = false;
+            sp.popIn = true;
+            sp.scale = 0.78;
+            sp.vel = 2.4;
+            sp.target = 1.0;
+            sp.tx = 0;
+            sp.vtx = 0;
+            sp.targetTx = 0;
+            sp.ty = launchDist;
+            sp.vty = -launchDist * 3.1;
+            sp.targetTy = 0;
+            sp.sx = -0.06;
+            sp.vsx = 0.25;
+            sp.targetSx = 0;
+            sp.sy = 0.09;
+            sp.vsy = -0.25;
+            sp.targetSy = 0;
+            // 3D corner bend (rises tilted back from bottom-right gear icon, crests & rebounds)
+            sp.rx = 24;
+            sp.vrx = -160;
+            sp.targetRx = 0;
+            sp.ry = -14;
+            sp.vry = 92;
+            sp.targetRy = 0;
+            sp.rz = -3.4;
+            sp.vrz = 22;
+            sp.targetRz = 0;
+            sp.pulse = 0;
+            sp.targetPulse = 0;
+            this.markDirty(64);
+            changed = true;
+          }
+          const morph = this.stepPopupMorph(settingsEl, r, this.lastDt);
+          if (morph && morph.active) changed = true;
+
           const pill = {
             el: settingsEl,
             isPopup: true,
@@ -870,7 +1167,15 @@
             borderRadius: Math.min(Math.min(r.width, r.height) * 0.5, baseRadius),
             clickPulse: 0
           };
-          this.applySpringToPill(pill);
+          this.applySpringToPill(pill, morph);
+
+          // Apply identical 3D perspective tilt around canvas center so WebGL glass & DOM text bend 1:1
+          if (pill.tilt3d) {
+            this.popupCanvas.style.transformOrigin = 'center center';
+            this.popupCanvas.style.transform = pill.tilt3d;
+          } else if (this.popupCanvas.style.transform) {
+            this.popupCanvas.style.transform = '';
+          }
 
           const offsetRefEl = this.popupCanvas.offsetParent || this.playerEl;
           const offsetRefRect = offsetRefEl.getBoundingClientRect();
@@ -879,7 +1184,7 @@
           const pW = Math.ceil(pill.width + MARGIN_PX * 2);
           const pH = Math.ceil(pill.height + MARGIN_PX * 2);
 
-          const pSig = `${pLeft},${pTop},${pW},${pH},${Math.round(pill.left * 2)},${Math.round(pill.top * 2)},${Math.round(pill.width * 2)},${Math.round(pill.height * 2)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
+          const pSig = `${pLeft},${pTop},${pW},${pH},${Math.round(pill.left * 2)},${Math.round(pill.top * 2)},${Math.round(pill.width * 2)},${Math.round(pill.height * 2)},${Math.round((pill.scaleX || 1) * 1000)},${Math.round((pill.scaleY || 1) * 1000)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
           const pGeomChanged = pSig !== this.lastPopupGeometrySig;
           if (pGeomChanged) changed = true;
 
@@ -903,7 +1208,11 @@
                     y: pill.top - pTop,
                     width: pill.width,
                     height: pill.height,
+                    scaleX: pill.scaleX || 1,
+                    scaleY: pill.scaleY || 1,
                     borderRadius: pill.borderRadius,
+                    clickX: pill.clickX,
+                    clickY: pill.clickY,
                     clickPulse: pill.clickPulse || 0
                   }
                 ],
@@ -919,11 +1228,52 @@
 
       // 2. Right-click Context menu Liquid Glass (position: fixed right behind body > .ytp-contextmenu!)
       if (!contextEl) {
-        if (this.contextCanvas) this.contextCanvas.classList.remove('yt-lg-visible');
+        if (this.contextCanvas) {
+          this.contextCanvas.classList.remove('yt-lg-visible');
+          this.contextCanvas.style.transform = '';
+        }
         this.lastContextGeometrySig = '';
+        this.wasContextOpen = false;
       } else if (this.ensureContextCanvas(contextEl)) {
         const r = contextEl.getBoundingClientRect();
         if (r.width >= 16 && r.height >= 16) {
+          // Trigger crisp iOS 27 3D tilt-bend spring launch when Right-Click context menu opens
+          if (!this.wasContextOpen) {
+            this.wasContextOpen = true;
+            const cursorSide = this.pointer.initialized && this.pointer.x > r.left + r.width * 0.5 ? -1 : 1;
+            const sp = this.getOrCreateSpring(contextEl);
+            sp.pressed = false;
+            sp.popIn = true;
+            sp.scale = 0.82;
+            sp.vel = 2.9;
+            sp.target = 1.0;
+            sp.tx = 0;
+            sp.vtx = 0;
+            sp.targetTx = 0;
+            sp.ty = 32;
+            sp.vty = -165;
+            sp.targetTy = 0;
+            sp.sx = -0.04;
+            sp.vsx = 0.18;
+            sp.targetSx = 0;
+            sp.sy = 0.06;
+            sp.vsy = -0.18;
+            sp.targetSy = 0;
+            // 3D card tilt blooming out from the cursor corner
+            sp.rx = 22;
+            sp.vrx = -150;
+            sp.targetRx = 0;
+            sp.ry = cursorSide * 15;
+            sp.vry = -cursorSide * 95;
+            sp.targetRy = 0;
+            sp.rz = cursorSide * 3.0;
+            sp.vrz = -cursorSide * 20;
+            sp.targetRz = 0;
+            sp.pulse = 0;
+            sp.targetPulse = 0;
+            this.markDirty(56);
+            changed = true;
+          }
           const pill = {
             el: contextEl,
             isPopup: true,
@@ -935,6 +1285,13 @@
             clickPulse: 0
           };
           this.applySpringToPill(pill);
+
+          if (pill.tilt3d) {
+            this.contextCanvas.style.transformOrigin = 'center center';
+            this.contextCanvas.style.transform = pill.tilt3d;
+          } else if (this.contextCanvas.style.transform) {
+            this.contextCanvas.style.transform = '';
+          }
 
           const cs = window.getComputedStyle(contextEl);
           const ctxZ = Number.parseInt(cs.zIndex, 10);
@@ -971,7 +1328,11 @@
                     y: pill.top - cTop,
                     width: pill.width,
                     height: pill.height,
+                    scaleX: pill.scaleX || 1,
+                    scaleY: pill.scaleY || 1,
                     borderRadius: pill.borderRadius,
+                    clickX: pill.clickX,
+                    clickY: pill.clickY,
                     clickPulse: pill.clickPulse || 0
                   }
                 ],
@@ -1536,8 +1897,39 @@
       });
     }
 
+    beginControlsExit() {
+      if (this.disposed || !currentSettings.enabled) return;
+      if (this.playerEl.classList.contains('unstarted-mode') || this.playerEl.classList.contains('ad-showing')) return;
+      this.controlsExit = {
+        startMs: performance.now(),
+        duration: 300
+      };
+      this.playerEl.style.setProperty('--yt-lg-exit-opacity', '1');
+      this.playerEl.classList.add('yt-lg-controls-exiting');
+      this.markDirty(30);
+    }
+
+    finishControlsExit(forReopen = false) {
+      if (!this.controlsExit && !this.playerEl.classList.contains('yt-lg-controls-exiting')) return;
+      this.controlsExit = null;
+      this.playerEl.classList.remove('yt-lg-controls-exiting');
+      this.playerEl.style.removeProperty('--yt-lg-exit-opacity');
+      if (!forReopen) {
+        this.wasControlsHidden = true;
+        for (const el of Array.from(this.exitTransformedEls)) {
+          this.cancelPopupTransform(el);
+        }
+        this.exitTransformedEls.clear();
+        this.clearSpringTransforms();
+        this.pillSprings.clear();
+        if (this.renderer) this.renderer.clear();
+        if (this.centerRenderer) this.centerRenderer.clear();
+      }
+    }
+
     isControlsHidden(isMiniplayer) {
       if (document.hidden) return true;
+      if (this.controlsExit) return false;
       if (isMiniplayer) {
         const pr = this.playerEl.getBoundingClientRect();
         if (pr.width < 160 || pr.height < 90) return true;
@@ -1548,7 +1940,10 @@
           (!this.playerEl.classList.contains('ytp-autohide') && !this.playerEl.classList.contains('ytp-autohide-active'));
         return !miniHover;
       }
-      if (this.playerEl.classList.contains('ytp-autohide')) {
+      const autohide = this.playerEl.classList.contains('ytp-autohide');
+      if (autohide) {
+        // Once our exit animation has finished (wasControlsHidden), stay cleanly hidden immediately!
+        if (this.wasControlsHidden) return true;
         const op = Number.parseFloat(window.getComputedStyle(this.chromeBottom).opacity);
         if (op <= 0.01) return true;
       }
@@ -1625,21 +2020,209 @@
           ty: 0, vty: 0, targetTy: 0,
           sx: 0, vsx: 0, targetSx: 0,
           sy: 0, vsy: 0, targetSy: 0,
+          rx: 0, vrx: 0, targetRx: 0,
+          ry: 0, vry: 0, targetRy: 0,
+          rz: 0, vrz: 0, targetRz: 0,
           startX: 0, startY: 0, dragDist: 0, canDrag: true,
-          pressed: false, pulse: 0
+          glowX: NaN, glowY: NaN, targetGlowX: NaN, targetGlowY: NaN,
+          popIn: false, unlock: false, delay: 0,
+          pressed: false, pulse: 0, targetPulse: 0
         };
         this.pillSprings.set(el, sp);
       }
       return sp;
     }
 
+    setPopupTransform(el, tr, orig) {
+      if (typeof Animation === 'function' && typeof KeyframeEffect === 'function') {
+        try {
+          // Two identical keyframes (offset 0 & 1) are required so t=0 applies `tr` instead of implicit `none`!
+          const frame = { transform: tr, transformOrigin: orig };
+          const kf = [frame, frame];
+          let rec = this.popupAnims.get(el);
+          if (!rec) {
+            const effect = new KeyframeEffect(el, kf, { duration: 1, fill: 'both' });
+            const anim = new Animation(effect, document.timeline);
+            anim.pause();
+            anim.currentTime = 0.5;
+            rec = { anim, effect };
+            this.popupAnims.set(el, rec);
+          } else {
+            rec.effect.setKeyframes(kf);
+            rec.anim.currentTime = 0.5;
+          }
+          return;
+        } catch (_err) {
+          // Fallback to inline style below
+        }
+      }
+      el.style.transformOrigin = orig;
+      el.style.transform = tr;
+    }
+
+    cancelPopupTransform(el) {
+      const rec = this.popupAnims.get(el);
+      if (rec) {
+        try { rec.anim.cancel(); } catch (_err) { /* ignore */ }
+        this.popupAnims.delete(el);
+      }
+      if (el && el.isConnected) {
+        el.style.transform = '';
+        el.style.transformOrigin = '';
+      }
+    }
+
     clearSpringTransforms() {
       for (const el of this.pillSprings.keys()) {
         if (el && el.isConnected) {
-          el.style.transform = '';
-          el.style.transformOrigin = '';
+          const rec = this.popupAnims.get(el);
+          if (rec) {
+            rec.effect.setKeyframes([]);
+          } else {
+            el.style.transform = '';
+            el.style.transformOrigin = '';
+          }
         }
       }
+      if (this.morphedSettingsEl && this.morphedSettingsEl.isConnected) {
+        const rec = this.popupAnims.get(this.morphedSettingsEl);
+        if (rec) {
+          rec.effect.setKeyframes([]);
+        } else {
+          this.morphedSettingsEl.style.transform = '';
+          this.morphedSettingsEl.style.transformOrigin = '';
+        }
+      }
+      if (this.exitTransformedEls.size > 0) {
+        for (const el of this.exitTransformedEls) {
+          if (el && el.isConnected) {
+            const rec = this.popupAnims.get(el);
+            if (rec) rec.effect.setKeyframes([]);
+            else {
+              el.style.transform = '';
+              el.style.transformOrigin = '';
+            }
+          }
+        }
+        this.exitTransformedEls.clear();
+      }
+    }
+
+    resetPopupMorph() {
+      const m = this.popupMorph;
+      if (this.morphedSettingsEl) {
+        this.cancelPopupTransform(this.morphedSettingsEl);
+      }
+      this.morphedSettingsEl = null;
+      m.initialized = false;
+      m.tx = m.vtx = m.ty = m.vty = m.sx = m.vsx = m.sy = m.vsy = 0;
+      m.rx = m.vrx = m.ry = m.vry = m.rz = m.vrz = 0;
+    }
+
+    /* Whole-box liquid momentum morphing when Settings menu resizes (e.g. Settings <-> Quality):
+     *  - Whichever direction an edge pushes (outward to expand OR inward to shrink), the WHOLE glass box
+     *    surges in that exact direction by momentum, with matching elastic stretch/squash, then springs back! */
+    stepPopupMorph(el, r, dt) {
+      const m = this.popupMorph;
+      this.morphedSettingsEl = el;
+      if (!m.initialized) {
+        m.lastLeft = r.left;
+        m.lastRight = r.right;
+        m.lastTop = r.top;
+        m.lastBottom = r.bottom;
+        m.initialized = true;
+        return null;
+      }
+
+      const stepL = r.left - m.lastLeft;
+      const stepR = r.right - m.lastRight;
+      const stepT = r.top - m.lastTop;
+      const stepB = r.bottom - m.lastBottom;
+      m.lastLeft = r.left;
+      m.lastRight = r.right;
+      m.lastTop = r.top;
+      m.lastBottom = r.bottom;
+
+      // Ignore sudden layout teleports (e.g. toggling fullscreen)
+      if (Math.abs(stepL) < 360 && Math.abs(stepR) < 360 && Math.abs(stepT) < 360 && Math.abs(stepB) < 360) {
+        // Net directional edge velocity drives WHOLE-BOX momentum translation in the exact push direction
+        const moveX = stepL + stepR; // left expands left -> negative (pulls whole box LEFT); left shrinks right -> positive (pushes whole box RIGHT)
+        const moveY = stepT + stepB; // top expands up -> negative (pulls whole box UP); top shrinks down -> positive (pushes whole box DOWN)
+        // Size expansion/contraction drives subtle elastic liquid stretch/squash along that axis
+        const growW = stepR - stepL; // > 0 when expanding wider, < 0 when shrinking narrower
+        const growH = stepB - stepT; // > 0 when expanding taller, < 0 when shrinking shorter
+
+        const capMove = (v) => 16 * Math.tanh(v / 16);
+        const mx = capMove(moveX);
+        const my = capMove(moveY);
+        const gw = capMove(growW);
+        const gh = capMove(growH);
+
+        if (Math.abs(mx) > 0.05) {
+          m.vtx += mx * 8.2;
+          m.vry += mx * 4.6;
+          m.vrz += mx * 0.85;
+        }
+        if (Math.abs(my) > 0.05) {
+          m.vty += my * 7.6;
+          m.vrx += -my * 4.2;
+        }
+
+        // Expanding stretches outward along growth axis; shrinking compresses slightly, with gentle Poisson coupling
+        if (Math.abs(gw) > 0.05) {
+          m.vsx += (gw / Math.max(120, r.width)) * 5.2;
+          m.vsy -= (gw / Math.max(120, r.width)) * 1.4;
+        }
+        if (Math.abs(gh) > 0.05) {
+          m.vsy += (gh / Math.max(120, r.height)) * 4.8;
+          m.vsx -= (gh / Math.max(120, r.height)) * 1.3;
+        }
+      }
+
+      // Underdamped elastic liquid spring (juicy momentum follow-through & smooth settle)
+      const K = 270;
+      const D = 13.8;
+      m.vtx += (-K * m.tx - D * m.vtx) * dt;
+      m.tx = Math.max(-24, Math.min(24, m.tx + m.vtx * dt));
+      m.vty += (-K * m.ty - D * m.vty) * dt;
+      m.ty = Math.max(-24, Math.min(24, m.ty + m.vty * dt));
+      m.vsx += (-K * m.sx - D * m.vsx) * dt;
+      m.sx = Math.max(-0.09, Math.min(0.11, m.sx + m.vsx * dt));
+      m.vsy += (-K * m.sy - D * m.vsy) * dt;
+      m.sy = Math.max(-0.09, Math.min(0.11, m.sy + m.vsy * dt));
+      m.vrx += (-K * m.rx - D * m.vrx) * dt;
+      m.rx = Math.max(-18, Math.min(18, m.rx + m.vrx * dt));
+      m.vry += (-K * m.ry - D * m.vry) * dt;
+      m.ry = Math.max(-18, Math.min(18, m.ry + m.vry * dt));
+      m.vrz += (-K * m.rz - D * m.vrz) * dt;
+      m.rz = Math.max(-6, Math.min(6, m.rz + m.vrz * dt));
+
+      const active =
+        Math.abs(m.tx) > 0.06 || Math.abs(m.vtx) > 0.3 ||
+        Math.abs(m.ty) > 0.06 || Math.abs(m.vty) > 0.3 ||
+        Math.abs(m.sx) > 0.0008 || Math.abs(m.vsx) > 0.004 ||
+        Math.abs(m.sy) > 0.0008 || Math.abs(m.vsy) > 0.004 ||
+        Math.abs(m.rx) > 0.04 || Math.abs(m.vrx) > 0.25 ||
+        Math.abs(m.ry) > 0.04 || Math.abs(m.vry) > 0.25 ||
+        Math.abs(m.rz) > 0.03 || Math.abs(m.vrz) > 0.2;
+
+      if (!active) {
+        m.tx = m.vtx = m.ty = m.vty = m.sx = m.vsx = m.sy = m.vsy = 0;
+        m.rx = m.vrx = m.ry = m.vry = m.rz = m.vrz = 0;
+        if (!this.pillSprings.has(el)) this.cancelPopupTransform(el);
+        return null;
+      }
+
+      return {
+        active: true,
+        tx: m.tx,
+        ty: m.ty,
+        sX: 1.0 + m.sx,
+        sY: 1.0 + m.sy,
+        rx: m.rx,
+        ry: m.ry,
+        rz: m.rz
+      };
     }
 
     stepPhysics(nowMs) {
@@ -1647,6 +2230,7 @@
         ? Math.min(0.033, Math.max(0.001, (nowMs - this.lastStepMs) / 1000))
         : 0.016;
       this.lastStepMs = nowMs;
+      this.lastDt = dt;
 
       let activeAnim = false;
 
@@ -1677,18 +2261,28 @@
           this.pillSprings.delete(el);
           continue;
         }
-        // Tight tracking spring while held & dragging; lively underdamped elastic spring on release
-        const k = sp.pressed ? 520 : 350;
-        const d = sp.pressed ? 38.0 : 15.5;
+        if (sp.delay > 0) {
+          sp.delay = Math.max(0, sp.delay - dt);
+          activeAnim = true;
+          continue;
+        }
+        // Tight tracking spring while held; smooth sheet/unlock spring on launch; lively bounce on release
+        const k = sp.pressed ? 520 : (sp.popIn ? 275 : (sp.unlock ? 255 : 350));
+        const d = sp.pressed ? 38.0 : (sp.popIn ? 16.5 : (sp.unlock ? 16.2 : 15.5));
+        const minScale = sp.popIn ? 0.68 : 0.82;
+        const maxScale = sp.unlock ? 1.55 : 1.22;
+        const maxTx = sp.unlock ? 140 : 28;
+        const minTy = sp.popIn ? -54 : (sp.unlock ? -40 : -24);
+        const maxTy = sp.popIn ? 320 : (sp.unlock ? 140 : 24);
 
         sp.vel += (-k * (sp.scale - sp.target) - d * sp.vel) * dt;
-        sp.scale = Math.max(0.84, Math.min(1.22, sp.scale + sp.vel * dt));
+        sp.scale = Math.max(minScale, Math.min(maxScale, sp.scale + sp.vel * dt));
 
         sp.vtx += (-k * (sp.tx - sp.targetTx) - d * sp.vtx) * dt;
-        sp.tx = Math.max(-28, Math.min(28, sp.tx + sp.vtx * dt));
+        sp.tx = Math.max(-maxTx, Math.min(maxTx, sp.tx + sp.vtx * dt));
 
         sp.vty += (-k * (sp.ty - sp.targetTy) - d * sp.vty) * dt;
-        sp.ty = Math.max(-24, Math.min(24, sp.ty + sp.vty * dt));
+        sp.ty = Math.max(minTy, Math.min(maxTy, sp.ty + sp.vty * dt));
 
         sp.vsx += (-k * (sp.sx - sp.targetSx) - d * sp.vsx) * dt;
         sp.sx = Math.max(-0.22, Math.min(0.26, sp.sx + sp.vsx * dt));
@@ -1696,10 +2290,30 @@
         sp.vsy += (-k * (sp.sy - sp.targetSy) - d * sp.vsy) * dt;
         sp.sy = Math.max(-0.22, Math.min(0.26, sp.sy + sp.vsy * dt));
 
-        if (!sp.pressed) {
-          sp.pulse *= Math.exp(-7.2 * dt);
-          if (sp.pulse < 0.004) sp.pulse = 0;
+        sp.vrx += (-k * (sp.rx - sp.targetRx) - d * sp.vrx) * dt;
+        sp.rx = Math.max(-34, Math.min(34, sp.rx + sp.vrx * dt));
+
+        sp.vry += (-k * (sp.ry - sp.targetRy) - d * sp.vry) * dt;
+        sp.ry = Math.max(-34, Math.min(34, sp.ry + sp.vry * dt));
+
+        sp.vrz += (-k * (sp.rz - sp.targetRz) - d * sp.vrz) * dt;
+        sp.rz = Math.max(-12, Math.min(12, sp.rz + sp.vrz * dt));
+
+        if (Number.isFinite(sp.targetGlowX) && Number.isFinite(sp.targetGlowY)) {
+          const kGlow = 1 - Math.exp(-26 * dt);
+          if (!Number.isFinite(sp.glowX)) {
+            sp.glowX = sp.targetGlowX;
+            sp.glowY = sp.targetGlowY;
+          } else {
+            sp.glowX += (sp.targetGlowX - sp.glowX) * kGlow;
+            sp.glowY += (sp.targetGlowY - sp.glowY) * kGlow;
+          }
         }
+
+        // Smooth fade-in while holding (no abrupt flash), crisp fade-out on release
+        const kPulse = sp.pressed ? (1 - Math.exp(-13 * dt)) : (1 - Math.exp(-8.5 * dt));
+        sp.pulse += (sp.targetPulse - sp.pulse) * kPulse;
+        if (!sp.pressed && sp.pulse < 0.004) sp.pulse = 0;
 
         const settled =
           !sp.pressed &&
@@ -1713,10 +2327,15 @@
           Math.abs(sp.vsx) < 0.003 &&
           Math.abs(sp.sy) < 0.0007 &&
           Math.abs(sp.vsy) < 0.003 &&
+          Math.abs(sp.rx) < 0.04 &&
+          Math.abs(sp.vrx) < 0.25 &&
+          Math.abs(sp.ry) < 0.04 &&
+          Math.abs(sp.vry) < 0.25 &&
+          Math.abs(sp.rz) < 0.03 &&
+          Math.abs(sp.vrz) < 0.2 &&
           sp.pulse < 0.004;
         if (settled) {
-          el.style.transform = '';
-          el.style.transformOrigin = '';
+          this.cancelPopupTransform(el);
           this.pillSprings.delete(el);
         } else {
           activeAnim = true;
@@ -1726,49 +2345,76 @@
       return activeAnim;
     }
 
-    applySpringToPill(pill) {
+    applySpringToPill(pill, morph = null) {
       const el = pill && pill.el;
       if (!el) return;
       const sp = this.pillSprings.get(el);
-      if (!sp) return;
+      if (!sp && !morph) return;
 
-      const delta = sp.scale - 1.0;
-      const aspect = pill.width / Math.max(1, pill.height);
-      let sX;
-      let sY;
-      if (pill.isPopup) {
-        // Large glass menus (Settings / Right-click) get weighted iOS 27 popover stretch
-        const gain = 0.42;
-        sX = Math.max(0.9, Math.min(1.12, 1.0 + delta * gain + sp.sx * gain));
-        sY = Math.max(0.9, Math.min(1.12, 1.0 + delta * gain + sp.sy * gain));
-      } else {
-        // Wide grouped capsules swell/stretch proportionally softer in width; circles stretch isotropically
-        const xGain = aspect > 1.6 ? Math.max(0.35, 1.45 / aspect) : 1.0;
-        sX = Math.max(0.82, Math.min(1.26, 1.0 + delta * xGain + sp.sx * xGain));
-        sY = Math.max(0.82, Math.min(1.26, 1.0 + delta + sp.sy));
+      let spSx = 1.0;
+      let spSy = 1.0;
+      let spTx = 0.0;
+      let spTy = 0.0;
+      if (sp) {
+        const delta = sp.scale - 1.0;
+        const aspect = pill.width / Math.max(1, pill.height);
+        if (pill.isPopup) {
+          // Full spring scale during iOS 27 open pop-in; weighted popover stretch when pressed/dragged
+          const scaleGain = sp.popIn ? 1.0 : 0.42;
+          const stretchGain = sp.popIn ? 0.85 : 0.42;
+          spSx = Math.max(0.68, Math.min(1.16, 1.0 + delta * scaleGain + sp.sx * stretchGain));
+          spSy = Math.max(0.68, Math.min(1.16, 1.0 + delta * scaleGain + sp.sy * stretchGain));
+        } else {
+          // Wide grouped capsules swell/stretch proportionally softer in width; circles stretch isotropically
+          const xGain = aspect > 1.6 ? Math.max(0.35, 1.45 / aspect) : 1.0;
+          const maxOut = sp.unlock ? 1.55 : 1.26;
+          spSx = Math.max(0.82, Math.min(maxOut, 1.0 + delta * xGain + sp.sx * xGain));
+          spSy = Math.max(0.82, Math.min(maxOut, 1.0 + delta + sp.sy));
+        }
+        spTx = sp.tx;
+        spTy = sp.ty;
+        pill.clickX = sp.glowX;
+        pill.clickY = sp.glowY;
+        pill.clickPulse = Math.min(1.0, sp.pulse);
       }
+
+      const minScaleOut = pill.isPopup ? 0.68 : (morph ? 0.72 : 0.82);
+      const maxScaleOut = (sp && sp.unlock) || morph ? 1.55 : 1.26;
+      const sX = Math.max(minScaleOut, Math.min(maxScaleOut, spSx * (morph ? morph.sX : 1.0)));
+      const sY = Math.max(minScaleOut, Math.min(maxScaleOut, spSy * (morph ? morph.sY : 1.0)));
+      const tx = spTx + (morph ? morph.tx : 0.0);
+      const ty = spTy + (morph ? morph.ty : 0.0);
+      const rx = (sp ? sp.rx : 0.0) + (morph && morph.rx ? morph.rx : 0.0);
+      const ry = (sp ? sp.ry : 0.0) + (morph && morph.ry ? morph.ry : 0.0);
+      const rz = (sp ? sp.rz : 0.0) + (morph && morph.rz ? morph.rz : 0.0);
+      const has3d = pill.isPopup && (Math.abs(rx) > 0.03 || Math.abs(ry) > 0.03 || Math.abs(rz) > 0.02);
+      const tilt3d = has3d
+        ? `perspective(720px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg)`
+        : '';
 
       const cx = pill.left + pill.width * 0.5;
       const cy = pill.top + pill.height * 0.5;
       const elRect = el.getBoundingClientRect();
       const origX = cx - elRect.left;
       const origY = cy - elRect.top;
-      const newCx = cx + sp.tx;
-      const newCy = cy + sp.ty;
+      const newCx = cx + tx;
+      const newCy = cy + ty;
       const newW = pill.width * sX;
       const newH = pill.height * sY;
       pill.left = newCx - newW * 0.5;
       pill.top = newCy - newH * 0.5;
       pill.width = newW;
       pill.height = newH;
-      pill.borderRadius = pill.isPopup
-        ? Math.min(Math.min(newW, newH) * 0.5, pill.borderRadius * Math.min(sX, sY))
-        : Math.min(newW, newH) * 0.5;
-      const stretchEnergy = (Math.abs(sp.sx) + Math.abs(sp.sy)) * (pill.isPopup ? 1.5 : 2.2);
-      pill.clickPulse = Math.min(1.0, sp.pulse + Math.max(0, delta) * 3.5 + stretchEnergy);
+      pill.scaleX = sX;
+      pill.scaleY = sY;
+      pill.tilt3d = tilt3d;
 
-      el.style.transformOrigin = `${origX.toFixed(1)}px ${origY.toFixed(1)}px`;
-      el.style.transform = `translate3d(${sp.tx.toFixed(2)}px, ${sp.ty.toFixed(2)}px, 0) scale(${sX.toFixed(4)}, ${sY.toFixed(4)})`;
+      const orig = `${origX.toFixed(1)}px ${origY.toFixed(1)}px`;
+      const tr = has3d
+        ? `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) ${tilt3d} scale(${sX.toFixed(4)}, ${sY.toFixed(4)})`
+        : `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${sX.toFixed(4)}, ${sY.toFixed(4)})`;
+      // Use zero-lag Web Animation on all animated pills & popups so CSS transitions never lag DOM behind WebGL!
+      this.setPopupTransform(el, tr, orig);
     }
 
     renderFrame(isSyncPrePaint = false) {
@@ -1790,9 +2436,33 @@
         this.clearTags();
       }
 
+      // Step iOS-style bouncy fly-out exit animation when controls auto-hide
+      let exitPose = null;
+      if (this.controlsExit) {
+        const autohideNow = this.playerEl.classList.contains('ytp-autohide');
+        const p = (performance.now() - this.controlsExit.startMs) / this.controlsExit.duration;
+        if (!autohideNow) {
+          this.finishControlsExit(true);
+          this.wasControlsHidden = true;
+        } else if (p >= 1) {
+          this.finishControlsExit(false);
+        } else {
+          // Anticipation tuck inward (~0..22%) then snappy bouncy fly-out outward!
+          const c1 = 2.05;
+          const e = (c1 + 1) * p * p * p - c1 * p * p;
+          const alpha = p < 0.38 ? 1.0 : Math.max(0, 1 - Math.pow((p - 0.38) / 0.62, 1.45));
+          this.playerEl.style.setProperty('--yt-lg-exit-opacity', alpha.toFixed(3));
+          exitPose = { e, p };
+        }
+      }
+
       const openPopups = this.getOpenPopups();
-      const hasOpenPopup = Boolean(openPopups.settingsEl || openPopups.contextEl);
+      const hasOpenPopup = Boolean(openPopups.settingsEl || openPopups.contextEl || this.closingSettings);
       const controlsHidden = this.isControlsHidden(isMiniplayer);
+
+      if (controlsHidden) {
+        this.wasControlsHidden = true;
+      }
 
       if (controlsHidden && !hasOpenPopup) {
         // Controls and all popups are invisible — idle with 0 GPU usage
@@ -1857,9 +2527,65 @@
         if (this.centerRenderer) this.centerRenderer.clear();
       }
 
+      // Trigger iPhone lock-screen unlock fly-in bounce ONLY when controls truly unhide (never while autohide is active!)
+      const autohideNow = this.playerEl.classList.contains('ytp-autohide');
+      const triggerUnlock = !exitPose && !autohideNow && this.wasControlsHidden;
+      if (triggerUnlock) {
+        this.wasControlsHidden = false;
+        for (const [el, sp] of Array.from(this.pillSprings.entries())) {
+          if (sp && !sp.pressed && !sp.popIn) {
+            this.pillSprings.delete(el);
+          }
+        }
+        this.markDirty(60);
+        anyGeomChanged = true;
+      }
+      if (exitPose) anyGeomChanged = true;
+      const playerCx = playerBox.left + playerBox.width * 0.5;
+      const halfPlayerW = Math.max(120, playerBox.width * 0.5);
+
       const pillsViewport = isMiniplayer ? [] : this.collectPills();
       for (let i = 0; i < pillsViewport.length; i++) {
-        this.applySpringToPill(pillsViewport[i]);
+        const p = pillsViewport[i];
+        if (exitPose && p.el) {
+          const pillCx = p.left + p.width * 0.5;
+          const relX = Math.max(-1, Math.min(1, (pillCx - playerCx) / halfPlayerW));
+          const aspect = p.width / Math.max(1, p.height);
+          const xGain = aspect > 1.6 ? Math.max(0.35, 1.45 / aspect) : 1.0;
+          const e = exitPose.e;
+          const scDelta = (0.24 + Math.abs(relX) * 0.14) * e;
+          const exitMorph = {
+            tx: relX * 62 * e,
+            ty: (52 + Math.abs(relX) * 24) * e,
+            sX: Math.max(0.76, Math.min(1.5, 1.0 + scDelta * xGain)),
+            sY: Math.max(0.76, Math.min(1.5, 1.0 + scDelta))
+          };
+          this.exitTransformedEls.add(p.el);
+          this.applySpringToPill(p, exitMorph);
+          continue;
+        }
+        if (triggerUnlock && p.el && !this.pillSprings.has(p.el)) {
+          const pillCx = p.left + p.width * 0.5;
+          const relX = Math.max(-1, Math.min(1, (pillCx - playerCx) / halfPlayerW));
+          const sp = this.getOrCreateSpring(p.el);
+          sp.pressed = false;
+          sp.popIn = false;
+          sp.unlock = true;
+          sp.delay = Math.abs(relX) * 0.032;
+          sp.scale = 1.24 + Math.abs(relX) * 0.14;
+          sp.vel = -0.85;
+          sp.target = 1.0;
+          sp.tx = relX * 56;
+          sp.vtx = -sp.tx * 2.2;
+          sp.targetTx = 0;
+          sp.ty = 46 + Math.abs(relX) * 24;
+          sp.vty = -sp.ty * 2.5;
+          sp.targetTy = 0;
+          sp.sx = 0; sp.vsx = 0; sp.targetSx = 0;
+          sp.sy = 0; sp.vsy = 0; sp.targetSy = 0;
+          sp.pulse = 0; sp.targetPulse = 0;
+        }
+        this.applySpringToPill(p);
       }
 
       // 1. Render bottom control bar Liquid Glass pills
@@ -1917,7 +2643,11 @@
                 y: p.top - canvasViewportTop,
                 width: p.width,
                 height: p.height,
+                scaleX: p.scaleX || 1,
+                scaleY: p.scaleY || 1,
                 borderRadius: p.borderRadius,
+                clickX: p.clickX,
+                clickY: p.clickY,
                 clickPulse: p.clickPulse || 0
               }));
 
@@ -1966,7 +2696,40 @@
             height: h,
             borderRadius: Math.min(w, h) * 0.5
           };
-          this.applySpringToPill(pill);
+          if (exitPose) {
+            const side = btn === this.centerBackBtn ? -1 : (btn === this.centerFwdBtn ? 1 : 0);
+            const e = exitPose.e;
+            const sc = Math.max(0.74, Math.min(1.55, 1.0 + (side === 0 ? 0.34 : 0.44) * e));
+            this.exitTransformedEls.add(btn);
+            this.applySpringToPill(pill, {
+              tx: side * 82 * e,
+              ty: (side === 0 ? 14 : 22) * e,
+              sX: sc,
+              sY: sc
+            });
+          } else if (triggerUnlock && !this.pillSprings.has(btn)) {
+            const sp = this.getOrCreateSpring(btn);
+            const side = btn === this.centerBackBtn ? -1 : (btn === this.centerFwdBtn ? 1 : 0);
+            sp.pressed = false;
+            sp.popIn = false;
+            sp.unlock = true;
+            sp.delay = side === 0 ? 0 : 0.024;
+            sp.scale = side === 0 ? 1.34 : 1.44;
+            sp.vel = -1.1;
+            sp.target = 1.0;
+            sp.tx = side * 78;
+            sp.vtx = -sp.tx * 2.2;
+            sp.targetTx = 0;
+            sp.ty = side === 0 ? 14 : 20;
+            sp.vty = -sp.ty * 2.4;
+            sp.targetTy = 0;
+            sp.sx = 0; sp.vsx = 0; sp.targetSx = 0;
+            sp.sy = 0; sp.vsy = 0; sp.targetSy = 0;
+            sp.pulse = 0; sp.targetPulse = 0;
+            this.applySpringToPill(pill);
+          } else {
+            this.applySpringToPill(pill);
+          }
           centerPills.push(pill);
         }
 
@@ -2004,7 +2767,11 @@
                 y: p.top - cTop,
                 width: p.width,
                 height: p.height,
+                scaleX: p.scaleX || 1,
+                scaleY: p.scaleY || 1,
                 borderRadius: p.borderRadius,
+                clickX: p.clickX,
+                clickY: p.clickY,
                 clickPulse: p.clickPulse || 0
               }));
 
@@ -2041,6 +2808,10 @@
       this.destroyCenterOverlay();
       this.destroyPopupOverlay();
       if (this.popupChildObserver) this.popupChildObserver.disconnect();
+      if (this.settingsObserver) this.settingsObserver.disconnect();
+      for (const el of Array.from(this.popupAnims.keys())) {
+        this.cancelPopupTransform(el);
+      }
       if (this.onContextMenuOpen) {
         this.playerEl.removeEventListener('contextmenu', this.onContextMenuOpen);
       }
@@ -2087,6 +2858,9 @@
       }
       this.clearSpringTransforms();
       this.pillSprings.clear();
+      this.resetPopupMorph();
+      this.finishSettingsClose(false);
+      this.finishControlsExit(false);
 
       if (this.onVideoSurfaceBlock) {
         this.playerEl.removeEventListener('click', this.onVideoSurfaceBlock, true);
