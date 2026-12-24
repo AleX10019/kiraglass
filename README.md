@@ -52,7 +52,7 @@ Google Chrome extension (Manifest V3) that brings an **iOS 27-inspired real-time
 
 ## Installation / Cài đặt
 
-1. Download the latest `.zip` from [**Releases**](https://github.com/AleX10019/youtube-liquid-glass-extension/releases) and extract it to a folder.
+1. Download the latest `.zip` from [**Releases**](https://github.com/AleX10019/kiraglass/releases) and extract it to a folder.
 2. Open `chrome://extensions` in **Google Chrome**.
 3. Turn on **Developer mode** (Chế độ nhà phát triển).
 4. Click **Load unpacked** (Tải tiện ích đã giải nén) and select the extracted folder.

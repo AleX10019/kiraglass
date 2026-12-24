@@ -12,7 +12,7 @@ set "SELF_BAT=%~f0"
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$Repo = 'AleX10019/youtube-liquid-glass-extension'
+$Repo = 'AleX10019/kiraglass'
 $ExtName = 'KiraGlass'
 $ExtDir = $env:EXT_DIR.TrimEnd('\', '/')
 

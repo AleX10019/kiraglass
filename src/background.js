@@ -1,11 +1,11 @@
 /*
- * Service Worker: checks GitHub Releases for AleX10019/youtube-liquid-glass-extension
+ * Service Worker: checks GitHub Releases for AleX10019/kiraglass
  * and sets a "NEW" badge on the extension icon when a newer version is available.
  */
 (() => {
   'use strict';
 
-  const GITHUB_REPO = 'AleX10019/youtube-liquid-glass-extension';
+  const GITHUB_REPO = 'AleX10019/kiraglass';
   const RELEASE_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
   const RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases`;
   const CACHE_KEY = 'ytLgUpdateCache';

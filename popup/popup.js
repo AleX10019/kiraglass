@@ -1235,7 +1235,7 @@
     if (updateDownloadBtn) {
       updateDownloadBtn.addEventListener('click', () => {
         const url = (updateState && (updateState.downloadUrl || updateState.releaseUrl))
-          || 'https://github.com/AleX10019/youtube-liquid-glass-extension/releases';
+          || 'https://github.com/AleX10019/kiraglass/releases';
         if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
           chrome.tabs.create({ url });
         } else {
