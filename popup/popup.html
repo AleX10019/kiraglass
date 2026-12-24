@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>YouTube Liquid Glass</title>
+  <title>KiraGlass</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
@@ -14,8 +14,7 @@
         <img class="brand-icon" src="../icons/icon48.png" alt="" />
         <div class="brand-text">
           <div class="brand-title-row">
-            <h1 class="brand-title">Liquid Glass</h1>
-            <span class="badge">WebGL</span>
+            <h1 class="brand-title">KiraGlass</h1>
           </div>
           <div class="status-line" id="statusLine">
             <span class="status-dot" id="statusDot"></span>
@@ -33,7 +32,7 @@
           <option value="ko">한국어</option>
         </select>
 
-        <label class="switch" data-i18n-title="toggleTitle" title="Bật / tắt hiệu ứng Liquid Glass">
+        <label class="switch" data-i18n-title="toggleTitle" title="Bật / tắt KiraGlass">
           <input type="checkbox" id="enabledToggle" checked />
           <span class="switch-track"></span>
         </label>
@@ -283,9 +282,32 @@
           </div>
           <div class="segmented" id="rightControlsMode">
             <button type="button" class="seg-btn" data-value="grouped" data-i18n="optRightGrouped">Gộp 1 thanh</button>
-            <button type="button" class="seg-btn" data-value="split" data-i18n="optRightSplit">Tách nhóm</button>
-            <button type="button" class="seg-btn" data-value="individual" data-i18n="optRightIndividual">Từng nút</button>
+            <button type="button" class="seg-btn" data-value="split" data-i18n="optRightSplit">Tách theo nhóm</button>
           </div>
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="pinControlBar" data-i18n="lblPinControlBar">Ghim thanh điều khiển luôn hiện</label>
+            <label class="switch switch-sm">
+              <input type="checkbox" id="pinControlBar" />
+              <span class="switch-track"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label for="layoutEdit" data-i18n="lblLayoutEdit">Sắp xếp bố cục thanh điều khiển</label>
+            <div class="layout-edit-actions">
+              <button type="button" class="layout-reset-btn" id="resetLayoutBtn" data-i18n="btnResetLayout" hidden>Đặt lại</button>
+              <label class="switch switch-sm">
+                <input type="checkbox" id="layoutEdit" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+          </div>
+          <p class="control-hint" data-i18n="hintLayoutEdit">Kéo mạnh để tách &amp; di chuyển khối; kéo nút Phát giữa xuống góc dưới trái để gắn vào thanh.</p>
         </div>
 
         <div class="control-row">
@@ -299,6 +321,17 @@
             <label class="check-tile"><input type="checkbox" id="target_chapter" /><span data-i18n="targetChapter">Tên chương</span></label>
             <label class="check-tile"><input type="checkbox" id="target_rightControls" /><span data-i18n="targetRight">Điều khiển phải</span></label>
             <label class="check-tile"><input type="checkbox" id="target_settingsPopup" /><span data-i18n="targetPopup">Cài đặt &amp; Chuột phải</span></label>
+            <label class="check-tile"><input type="checkbox" id="target_subtitles" /><span data-i18n="targetSubtitles">Phụ đề (CC)</span></label>
+          </div>
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
+            <label data-i18n="lblRenderSync">Đồng bộ khung hình (V-Sync)</label>
+          </div>
+          <div class="segmented" id="renderSyncMode">
+            <button type="button" class="seg-btn" data-value="screen" data-i18n="optSyncScreen">Tần số quét màn hình</button>
+            <button type="button" class="seg-btn" data-value="video" data-i18n="optSyncVideo">Theo FPS video</button>
           </div>
         </div>
 
@@ -364,7 +397,7 @@
     <section class="update-bar" id="updateBar">
       <div class="update-row">
         <div class="update-meta">
-          <span class="ver-pill" id="verPill">v1.4</span>
+          <span class="ver-pill" id="verPill">v2.0</span>
           <span class="update-status" id="updateStatus"></span>
         </div>
         <div class="update-actions">

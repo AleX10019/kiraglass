@@ -4,24 +4,122 @@
    so .ytp-chrome-bottom can composite additively (plus-lighter) over both Liquid Glass & <video> */
 .html5-video-player.yt-lg-active .yt-lg-canvas {
   position: absolute !important;
+  left: 0 !important;
+  top: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  transform: none !important;
   pointer-events: none !important;
   z-index: 59 !important;
   display: block !important;
   user-select: none !important;
   opacity: 1;
   transition: opacity 0.1s cubic-bezier(0, 0, 0.2, 1);
-  will-change: transform, opacity;
+  will-change: opacity;
 }
 
-.html5-video-player.yt-lg-active.ytp-autohide .yt-lg-canvas {
+.html5-video-player.yt-lg-active.ytp-autohide:not(.yt-lg-pinned):not(.ytdm-typing):not(.yt-lg-controls-exiting):not(.yt-lg-has-captions) .yt-lg-canvas {
   opacity: 0 !important;
   transition: opacity 0.25s cubic-bezier(0.4, 0, 1, 1);
 }
 
-/* Synchronized fade during iOS-style fly-out bounce when controls auto-hide */
-.html5-video-player.yt-lg-active.yt-lg-controls-exiting .yt-lg-canvas,
-.html5-video-player.yt-lg-active.yt-lg-controls-exiting .yt-lg-center-canvas,
+/* Keep bottom bar & Liquid Glass canvas pinned visible while Pin mode, Danmaku typing, or Subtitles are active */
+.html5-video-player.yt-lg-active.yt-lg-pinned .ytp-chrome-bottom,
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .ytp-chrome-bottom,
+.html5-video-player.yt-lg-active.ytdm-typing .ytp-chrome-bottom,
+.html5-video-player.yt-lg-active.ytdm-typing.ytp-autohide .ytp-chrome-bottom {
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  visibility: visible !important;
+  transition: none !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-pinned .yt-lg-canvas,
+.html5-video-player.yt-lg-active.ytdm-typing .yt-lg-canvas,
+.html5-video-player.yt-lg-active.yt-lg-has-captions .yt-lg-canvas {
+  opacity: 1 !important;
+}
+
+/* While pinned and not hovering (.ytp-autohide), fade out ONLY the timeline so the control bar stays ultra-clean */
+.html5-video-player.yt-lg-active.yt-lg-pinned .ytp-progress-list::before,
+.html5-video-player.yt-lg-active.yt-lg-pinned .ytp-load-progress,
+.html5-video-player.yt-lg-active.yt-lg-pinned .ytp-hover-progress,
+.html5-video-player.yt-lg-active.yt-lg-pinned .ytp-play-progress,
+.html5-video-player.yt-lg-active.yt-lg-pinned .ytp-scrubber-container,
+.html5-video-player.yt-lg-active.yt-lg-pinned .ytp-heat-map-container,
+.html5-video-player.yt-lg-active.yt-lg-pinned .ytp-timed-markers-container {
+  transition: opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .ytp-progress-list::before,
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .ytp-load-progress,
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .ytp-hover-progress,
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .ytp-play-progress,
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .ytp-scrubber-container,
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .ytp-heat-map-container,
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .ytp-timed-markers-container {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .ytp-progress-bar-container,
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .ytp-progress-bar-padding {
+  pointer-events: none !important;
+}
+
+/* Keep creator channel watermark unclipped above the pinned / typing control bar (exact lift computed live in JS) */
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .ytp-iv-video-content,
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .ytp-iv-player-content,
+.html5-video-player.yt-lg-active.ytdm-typing.ytp-autohide .ytp-iv-video-content,
+.html5-video-player.yt-lg-active.ytdm-typing.ytp-autohide .ytp-iv-player-content {
+  overflow: visible !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .iv-branding,
+.html5-video-player.yt-lg-active.ytdm-typing.ytp-autohide .iv-branding {
+  z-index: 60 !important;
+  transition: none !important;
+}
+
+/* Synchronized continuous opacity during non-linear interruptible fly-out & mid-air fly-in reversal.
+   CRITICAL: NEVER put opacity < 1 on .ytp-chrome-bottom itself! Because .ytp-chrome-bottom uses
+   z-index: auto, any opacity < 1 (including YouTube's own 0.1s fade transition) creates a z-index: 0
+   stacking context that traps icons & timeline BEHIND .yt-lg-canvas (z-index: 59)!
+   Instead, keep .ytp-chrome-bottom at opacity: 1 and fade its z-index: 60/61 children directly! */
+.html5-video-player.yt-lg-active:not(.ytp-autohide):not(.yt-lg-miniplayer) .ytp-chrome-bottom,
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-chrome-bottom,
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-chrome-bottom {
+  opacity: 1 !important;
+  visibility: visible !important;
+  transition: none !important;
+}
+
 .html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-chrome-bottom {
+  pointer-events: none !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .yt-lg-canvas,
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .yt-lg-canvas {
+  opacity: 1 !important;
+  transition: none !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-chrome-controls {
+  opacity: calc(var(--yt-lg-ui-opacity, 0.75) * var(--yt-lg-exit-opacity, 1)) !important;
+  transition: none !important;
+  pointer-events: none !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-progress-list::before,
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-load-progress,
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-hover-progress,
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-play-progress,
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-scrubber-container,
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-heat-map-container,
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting.ytp-fullscreen .ytp-chrome-top {
   opacity: var(--yt-lg-exit-opacity, 1) !important;
   transition: none !important;
   pointer-events: none !important;
@@ -33,27 +131,324 @@
   pointer-events: none !important;
 }
 
-/* Additive ("Add" / plus-lighter) blend mode on the entire control bar + timeline */
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-chrome-controls {
+  opacity: calc(var(--yt-lg-ui-opacity, 0.75) * var(--yt-lg-exit-opacity, 1)) !important;
+  transition: none !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-progress-list::before,
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-load-progress,
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-hover-progress,
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-play-progress,
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-scrubber-container,
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-heat-map-container,
+.html5-video-player.yt-lg-active.yt-lg-controls-entering.ytp-fullscreen .ytp-chrome-top {
+  opacity: var(--yt-lg-exit-opacity, 1) !important;
+  transition: none !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .yt-lg-center-controls {
+  opacity: calc(var(--yt-lg-ui-opacity, 0.75) * var(--yt-lg-exit-opacity, 1)) !important;
+  transition: none !important;
+}
+
+/* Keep .ytp-chrome-bottom non-isolated (z-index: auto, normal blend) so:
+   - .ytp-chrome-controls (z-index: 60) blends additively (plus-lighter) over .yt-lg-canvas (59) & <video>
+   - .ytp-progress-bar-container (z-index: 61, native position preserved!) renders cleanly in normal blend mode */
 .html5-video-player.yt-lg-active .ytp-chrome-bottom {
   overflow: visible !important;
-  mix-blend-mode: screen;
-  mix-blend-mode: var(--yt-lg-ui-blend, plus-lighter) !important;
+  z-index: auto !important;
+  mix-blend-mode: normal !important;
   text-shadow: none !important;
 }
 
-/* 75% opacity (customizable) on all control icons, text, and timeline bar */
 .html5-video-player.yt-lg-active .ytp-chrome-controls {
   position: relative !important;
+  top: var(--yt-lg-controls-shift-y, 0px) !important;
+  z-index: 60 !important;
+  overflow: visible !important;
+  mix-blend-mode: screen;
+  mix-blend-mode: var(--yt-lg-ui-blend, plus-lighter) !important;
   opacity: var(--yt-lg-ui-opacity, 0.75) !important;
 }
 
-.html5-video-player.yt-lg-active .ytp-progress-bar-container {
-  opacity: var(--yt-lg-ui-opacity, 0.75) !important;
+.html5-video-player.yt-lg-active .ytp-right-controls,
+.html5-video-player.yt-lg-active .ytp-left-controls {
+  overflow: visible !important;
+}
+
+/* Concentric edge symmetry: remove asymmetric outer left/right offsets so Left = Right = Bottom margins match perfectly */
+.html5-video-player.yt-lg-active .ytp-left-controls {
+  padding-left: 0 !important;
+  margin-left: 0 !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-right-controls,
+.html5-video-player.yt-lg-active .ytp-right-controls-right {
+  padding-right: 0 !important;
+  margin-right: 0 !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-right-controls-right > :last-child,
+.html5-video-player.yt-lg-active .ytp-right-controls > :last-child {
+  margin-right: 0 !important;
+}
+
+/* Split-group layout (.yt-lg-split-right): clean breathing space between separated glass groups & standalone Settings circle
+   NOTE: Never override display/align-items on .ytp-right-controls so YouTube's native vertical centering stays 100% intact! */
+.html5-video-player.yt-lg-active.yt-lg-split-right .ytp-right-controls > :not(:first-child) {
+  margin-left: 10px !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-split-right.ytp-big-mode .ytp-right-controls > :not(:first-child) {
+  margin-left: 12px !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-split-right .ytp-right-controls > .ytp-settings-button,
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-settings-button {
+  flex: 0 0 auto !important;
+  width: 40px !important;
+  height: 100% !important;
+  padding: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  margin-right: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  vertical-align: top !important;
+  line-height: 1 !important;
+}
+
+.html5-video-player.yt-lg-active.ytp-big-mode.yt-lg-split-right .ytp-right-controls > .ytp-settings-button,
+.html5-video-player.yt-lg-active.ytp-big-mode .ytp-left-controls > .ytp-settings-button {
+  width: 48px !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-settings-button {
+  margin-left: 0 !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-settings-button > svg,
+.html5-video-player.yt-lg-active.yt-lg-split-right .ytp-right-controls > .ytp-settings-button > svg {
+  display: block !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+/* Center visible third-party extension buttons & moved standalone buttons cleanly inside their Liquid Glass pill on BOTH left & right
+   (Gated on [data-yt-lg-pill="1"] / [data-yt-lg-pill-child="1"] so hidden YouTube buttons NEVER unhide, works in BOTH split & grouped modes!) */
+.html5-video-player.yt-lg-active .ytp-right-controls > button[data-yt-lg-pill="1"]:not(.ytp-settings-button):not(.ytdm-composer),
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-button[data-yt-lg-pill="1"]:not(.ytp-settings-button):not(.ytdm-composer),
+.html5-video-player.yt-lg-active .ytp-right-controls > button[data-yt-lg-pill-child="1"]:not(.ytp-settings-button):not(.ytdm-composer),
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-button[data-yt-lg-pill-child="1"]:not(.ytp-settings-button):not(.ytdm-composer),
+.html5-video-player.yt-lg-active .ytp-left-controls > button[data-yt-lg-pill="1"]:not(.ytp-settings-button):not(.ytp-play-button):not(.ytp-prev-button):not(.ytp-next-button):not(.ytp-chapter-title),
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-button[data-yt-lg-pill="1"]:not(.ytp-settings-button):not(.ytp-play-button):not(.ytp-prev-button):not(.ytp-next-button):not(.ytp-chapter-title) {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 100% !important;
+  padding: 0 !important;
+  line-height: 1 !important;
+  vertical-align: top !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-right-controls > button:not(.ytp-settings-button):not(.ytdm-composer) > svg,
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-button:not(.ytp-settings-button):not(.ytdm-composer) > svg,
+.html5-video-player.yt-lg-active .ytp-right-controls > button:not(.ytp-settings-button):not(.ytdm-composer) > img,
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-button:not(.ytp-settings-button):not(.ytdm-composer) > img,
+.html5-video-player.yt-lg-active .ytp-left-controls > button:not(.ytp-settings-button):not(.ytp-play-button):not(.ytp-prev-button):not(.ytp-next-button):not(.ytp-chapter-title) > svg,
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-button:not(.ytp-settings-button):not(.ytp-play-button):not(.ytp-prev-button):not(.ytp-next-button):not(.ytp-chapter-title) > svg,
+.html5-video-player.yt-lg-active .ytp-left-controls > button:not(.ytp-settings-button):not(.ytp-play-button):not(.ytp-prev-button):not(.ytp-next-button):not(.ytp-chapter-title) > img,
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-button:not(.ytp-settings-button):not(.ytp-play-button):not(.ytp-prev-button):not(.ytp-next-button):not(.ytp-chapter-title) > img {
+  display: block !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-split-right .ytp-left-controls {
+  gap: 10px !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-split-right.ytp-big-mode .ytp-left-controls {
+  gap: 12px !important;
+}
+
+/* Symmetrical sizing & centering for the bottom Play button (matches Settings/Volume circles & 10px bar spacing!) */
+.html5-video-player.yt-lg-active:not(.yt-lg-center-mode) .ytp-left-controls > .ytp-play-button:not([hidden]):not([style*="display: none"]):not([style*="display:none"]),
+.html5-video-player.yt-lg-active:not(.yt-lg-center-mode) .ytp-right-controls > .ytp-play-button:not([hidden]):not([style*="display: none"]):not([style*="display:none"]) {
+  flex: 0 0 auto !important;
+  width: 40px !important;
+  height: 100% !important;
+  padding: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  margin-right: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  vertical-align: top !important;
+  line-height: 1 !important;
+}
+
+.html5-video-player.yt-lg-active.ytp-big-mode:not(.yt-lg-center-mode) .ytp-left-controls > .ytp-play-button:not([hidden]):not([style*="display: none"]):not([style*="display:none"]),
+.html5-video-player.yt-lg-active.ytp-big-mode:not(.yt-lg-center-mode) .ytp-right-controls > .ytp-play-button:not([hidden]):not([style*="display: none"]):not([style*="display:none"]) {
+  width: 48px !important;
+}
+
+.html5-video-player.yt-lg-active:not(.yt-lg-center-mode) .ytp-left-controls > .ytp-play-button > svg,
+.html5-video-player.yt-lg-active:not(.yt-lg-center-mode) .ytp-right-controls > .ytp-play-button > svg {
+  display: block !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+/* Timeline: Zero-blur translucent additive (plus-lighter) white track/buffer over <video>,
+   while keeping the red play progress bar 100% native normal blend on top!
+   All wrapper layers stay z-index: auto / transform: none so plus-lighter blends directly onto <video>. */
+.html5-video-player.yt-lg-active .ytp-progress-bar-container,
+.html5-video-player.yt-lg-active .ytp-progress-bar,
+.html5-video-player.yt-lg-active .ytp-chapters-container,
+.html5-video-player.yt-lg-active .ytp-chapter-hover-container {
+  z-index: auto !important;
+  isolation: auto !important;
+  mix-blend-mode: normal !important;
+  opacity: 1 !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-progress-bar-container .ytp-progress-list {
+  z-index: auto !important;
+  isolation: auto !important;
+  transform: none !important;
+  height: 3px !important;
+  top: 1px !important;
+  transition: height 0.12s ease, top 0.12s ease !important;
+  border-radius: 999px !important;
+  overflow: visible !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-progress-bar-container:hover .ytp-progress-list {
+  height: 5px !important;
+  top: 0 !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-progress-bar-container .ytp-progress-list::before {
+  content: "" !important;
+  position: absolute !important;
+  inset: 0 !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.24) !important;
+  mix-blend-mode: screen;
+  mix-blend-mode: plus-lighter !important;
+  z-index: 61 !important;
+  pointer-events: none !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-progress-bar-container .ytp-load-progress {
+  background: rgba(255, 255, 255, 0.26) !important;
+  mix-blend-mode: screen;
+  mix-blend-mode: plus-lighter !important;
+  z-index: 61 !important;
+  border-radius: 999px !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-progress-bar-container .ytp-hover-progress {
+  background: rgba(255, 255, 255, 0.36) !important;
+  mix-blend-mode: screen;
+  mix-blend-mode: plus-lighter !important;
+  z-index: 61 !important;
+  border-radius: 999px !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-progress-bar-container .ytp-play-progress {
+  z-index: 62 !important;
+  mix-blend-mode: normal !important;
+  border-radius: 999px !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-progress-bar-container .ytp-progress-bar-padding,
+.html5-video-player.yt-lg-active .ytp-progress-bar-container .ytp-heat-map-container,
+.html5-video-player.yt-lg-active .ytp-progress-bar-container .ytp-timed-markers-container {
+  z-index: 61 !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-progress-bar-container .ytp-scrubber-container {
+  z-index: 63 !important;
+  mix-blend-mode: normal !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-progress-bar-container .ytp-scrubber-button {
+  box-shadow: none !important;
 }
 
 /* Prevent YouTube's internal 0.9 button opacity from double-multiplying with 75% */
 .html5-video-player.yt-lg-active .ytp-chrome-controls .ytp-button {
   opacity: 1 !important;
+}
+
+/* Uniform symmetric spacing between bottom-left Liquid Glass pills (Volume, Time, Chapter, Play/Next, Settings) */
+.html5-video-player.yt-lg-active .ytp-left-controls {
+  gap: 8px !important;
+}
+
+.html5-video-player.yt-lg-active.ytp-big-mode .ytp-left-controls {
+  gap: 10px !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-time-display {
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-play-button,
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-prev-button,
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-next-button,
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-volume-area,
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-time-display,
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-chapter-container {
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+
+/* Quick Pin Control Bar button inside YouTube's native .ytp-right-controls */
+.html5-video-player.yt-lg-active .yt-lg-pin-btn.ytp-button {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  vertical-align: top !important;
+  color: #ffffff !important;
+  opacity: 0.78 !important;
+  transition: opacity 0.16s ease, color 0.16s ease !important;
+}
+
+.html5-video-player.yt-lg-active .yt-lg-pin-btn.ytp-button:hover {
+  opacity: 1 !important;
+}
+
+.html5-video-player.yt-lg-active .yt-lg-pin-btn svg {
+  width: 22px !important;
+  height: 22px !important;
+  display: block !important;
+  pointer-events: none !important;
+  transform: rotate(38deg);
+  transition: transform 0.24s cubic-bezier(0.22, 1.45, 0.36, 1) !important;
+}
+
+.html5-video-player.yt-lg-active .yt-lg-pin-btn.is-pinned {
+  opacity: 1 !important;
+  color: #8ce0ff !important;
+}
+
+.html5-video-player.yt-lg-active .yt-lg-pin-btn.is-pinned svg {
+  transform: rotate(0deg);
+}
+
+.html5-video-player.yt-lg-active .yt-lg-pin-btn.is-pinned .yt-lg-pin-head {
+  fill: currentColor !important;
 }
 
 /* Strip ALL drop shadows, text shadows, box shadows, and YouTube's built-in SVG shadow paths */
@@ -163,6 +558,11 @@ html.yt-lg-popup-glass .ytp-contextmenu {
 
 .html5-video-player.yt-lg-active.yt-lg-popup-glass .ytp-popup.ytp-settings-menu {
   z-index: 62 !important;
+  margin-bottom: 8px !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-popup-glass.ytp-big-mode .ytp-popup.ytp-settings-menu {
+  margin-bottom: 10px !important;
 }
 
 /* Keep Settings menu painted during its 250ms downward 3D drop-close animation (non-blocking) */
@@ -203,6 +603,82 @@ html.yt-lg-popup-glass .ytp-contextmenu .ytp-panel-menu {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   text-shadow: none !important;
+}
+
+/* macOS / iOS 27 Floating Liquid Glass Scrollbar — inset neatly inside rounded popup corners */
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu,
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel,
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel-menu,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu .ytp-panel,
+html.yt-lg-popup-glass .ytp-contextmenu,
+html.yt-lg-popup-glass .ytp-contextmenu .ytp-panel {
+  scrollbar-width: auto !important;
+  scrollbar-color: auto !important;
+}
+
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu::-webkit-scrollbar,
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel::-webkit-scrollbar,
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel-menu::-webkit-scrollbar,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu::-webkit-scrollbar,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu .ytp-panel::-webkit-scrollbar,
+html.yt-lg-popup-glass .ytp-contextmenu::-webkit-scrollbar,
+html.yt-lg-popup-glass .ytp-contextmenu .ytp-panel::-webkit-scrollbar {
+  width: 18px !important;
+  height: 18px !important;
+  background: transparent !important;
+}
+
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu::-webkit-scrollbar-track,
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel::-webkit-scrollbar-track,
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel-menu::-webkit-scrollbar-track,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu::-webkit-scrollbar-track,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu .ytp-panel::-webkit-scrollbar-track,
+html.yt-lg-popup-glass .ytp-contextmenu::-webkit-scrollbar-track,
+html.yt-lg-popup-glass .ytp-contextmenu .ytp-panel::-webkit-scrollbar-track {
+  background: transparent !important;
+  margin: 22px 0 !important;
+}
+
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu::-webkit-scrollbar-thumb,
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel::-webkit-scrollbar-thumb,
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel-menu::-webkit-scrollbar-thumb,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu::-webkit-scrollbar-thumb,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu .ytp-panel::-webkit-scrollbar-thumb,
+html.yt-lg-popup-glass .ytp-contextmenu::-webkit-scrollbar-thumb,
+html.yt-lg-popup-glass .ytp-contextmenu .ytp-panel::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.36) !important;
+  border-radius: 999px !important;
+  border-style: solid !important;
+  border-color: transparent !important;
+  border-width: 0 11px 0 3px !important;
+  background-clip: content-box !important;
+  min-height: 30px !important;
+}
+
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu::-webkit-scrollbar-thumb:hover,
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel::-webkit-scrollbar-thumb:hover,
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel-menu::-webkit-scrollbar-thumb:hover,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu::-webkit-scrollbar-thumb:hover,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu .ytp-panel::-webkit-scrollbar-thumb:hover,
+html.yt-lg-popup-glass .ytp-contextmenu::-webkit-scrollbar-thumb:hover,
+html.yt-lg-popup-glass .ytp-contextmenu .ytp-panel::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.68) !important;
+  border-width: 0 10px 0 3px !important;
+  background-clip: content-box !important;
+}
+
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu::-webkit-scrollbar-button,
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel::-webkit-scrollbar-button,
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel-menu::-webkit-scrollbar-button,
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu::-webkit-scrollbar-corner,
+html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel::-webkit-scrollbar-corner,
+html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu::-webkit-scrollbar-button,
+html.yt-lg-popup-glass .ytp-contextmenu::-webkit-scrollbar-button {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  background: transparent !important;
 }
 
 html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-panel-menu,
@@ -312,13 +788,8 @@ html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem:hover {
 }
 
 /* Miniplayer mode:
-   - Hide bottom watch-page canvas completely (prevents frozen old bottom pills)
    - Hide YouTube's overlapping native center Play/Prev/Next buttons & tooltips
-   - Put our 3 compact Liquid Glass center buttons ABOVE .ytp-miniplayer-ui scrim/controls */
-.html5-video-player.yt-lg-active.yt-lg-miniplayer .yt-lg-canvas {
-  display: none !important;
-}
-
+   - Put our unified Liquid Glass canvas + 3 compact center buttons ABOVE .ytp-miniplayer-ui scrim/controls */
 .html5-video-player.yt-lg-active.yt-lg-miniplayer.yt-lg-center-mode .ytp-miniplayer-ui .ytp-play-button,
 .html5-video-player.yt-lg-active.yt-lg-miniplayer.yt-lg-center-mode .ytp-miniplayer-ui .ytp-prev-button,
 .html5-video-player.yt-lg-active.yt-lg-miniplayer.yt-lg-center-mode .ytp-miniplayer-ui .ytp-next-button,
@@ -332,7 +803,7 @@ html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem:hover {
   visibility: hidden !important;
 }
 
-.html5-video-player.yt-lg-active.yt-lg-miniplayer.yt-lg-center-mode .yt-lg-center-canvas {
+.html5-video-player.yt-lg-active.yt-lg-miniplayer.yt-lg-center-mode .yt-lg-canvas {
   z-index: 200 !important;
 }
 
@@ -367,21 +838,15 @@ html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem:hover {
   height: 20px !important;
 }
 
-/* Default arrow cursor on bare video surface when center-only click mode is active */
-.html5-video-player.yt-lg-active.yt-lg-center-mode .html5-video-container,
-.html5-video-player.yt-lg-active.yt-lg-center-mode video.html5-main-video {
+/* Default arrow cursor on bare video surface when center-only click mode is active (respects YouTube's autohide cursor: none!) */
+.html5-video-player.yt-lg-active.yt-lg-center-mode:not(.ytp-autohide) .html5-video-container,
+.html5-video-player.yt-lg-active.yt-lg-center-mode:not(.ytp-autohide) video.html5-main-video {
   cursor: default !important;
 }
 
-.html5-video-player.yt-lg-active .yt-lg-center-canvas {
-  position: absolute !important;
-  pointer-events: none !important;
-  z-index: 59 !important;
-  display: block !important;
-  user-select: none !important;
-  opacity: 1;
-  transition: opacity 0.1s cubic-bezier(0, 0, 0.2, 1);
-  will-change: transform, opacity;
+.html5-video-player.yt-lg-active.ytp-autohide:not(.ytdm-typing) .html5-video-container,
+.html5-video-player.yt-lg-active.ytp-autohide:not(.ytdm-typing) video.html5-main-video {
+  cursor: none !important;
 }
 
 .html5-video-player.yt-lg-active .yt-lg-center-controls {
@@ -406,16 +871,8 @@ html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem:hover {
   gap: 32px !important;
 }
 
-/* Hide center controls cleanly on autohide, unstarted video, ads, or tiny players */
-.html5-video-player.yt-lg-active.ytp-autohide .yt-lg-center-canvas,
-.html5-video-player.yt-lg-active.unstarted-mode .yt-lg-center-canvas,
-.html5-video-player.yt-lg-active.ad-showing .yt-lg-center-canvas,
-.html5-video-player.yt-lg-active.yt-lg-center-hidden .yt-lg-center-canvas {
-  opacity: 0 !important;
-  transition: opacity 0.25s cubic-bezier(0.4, 0, 1, 1);
-}
-
-.html5-video-player.yt-lg-active.ytp-autohide .yt-lg-center-controls,
+/* Hide center controls cleanly on autohide (when NOT mid-exit/enter), unstarted video, ads, or tiny players */
+.html5-video-player.yt-lg-active.ytp-autohide:not(.yt-lg-controls-exiting):not(.yt-lg-controls-entering) .yt-lg-center-controls,
 .html5-video-player.yt-lg-active.unstarted-mode .yt-lg-center-controls,
 .html5-video-player.yt-lg-active.ad-showing .yt-lg-center-controls,
 .html5-video-player.yt-lg-active.yt-lg-center-hidden .yt-lg-center-controls {
@@ -521,4 +978,580 @@ html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem:hover {
 
 .yt-lg-center-btn.yt-lg-pulse-fwd svg {
   animation: ytLgSeekSpinFwd 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ============================================================================
+   Fullscreen Top Chrome Bar (Title & Top-Right Buttons over unified WebGL glass)
+   ============================================================================ */
+
+.html5-video-player.yt-lg-active.ytp-fullscreen .ytp-chrome-top {
+  z-index: 60 !important;
+  overflow: visible !important;
+  mix-blend-mode: screen;
+  mix-blend-mode: var(--yt-lg-ui-blend, plus-lighter) !important;
+  text-shadow: none !important;
+}
+
+.html5-video-player.yt-lg-active.ytp-fullscreen .ytp-chrome-top *,
+.html5-video-player.yt-lg-active.ytp-fullscreen .ytp-chrome-top *::before,
+.html5-video-player.yt-lg-active.ytp-fullscreen .ytp-chrome-top *::after {
+  text-shadow: none !important;
+  filter: none !important;
+  -webkit-filter: none !important;
+}
+
+.html5-video-player.yt-lg-active.ytp-fullscreen .ytp-chrome-top .ytp-svg-shadow {
+  display: none !important;
+}
+
+/* ============================================================================
+   Timeline Thumbnail Preview Card & Hover Tooltips (Frosted Liquid Glass)
+   ============================================================================ */
+
+.html5-video-player.yt-lg-active .ytp-tooltip.ytp-preview {
+  border-radius: 14px !important;
+  padding: 5px !important;
+  background: rgba(18, 20, 26, 0.54) !important;
+  backdrop-filter: blur(18px) saturate(185%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(185%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  box-shadow: none !important;
+  will-change: transform;
+}
+
+.html5-video-player.yt-lg-active .ytp-tooltip.ytp-preview .ytp-tooltip-bg {
+  border-radius: 10px !important;
+  overflow: hidden !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-tooltip.ytp-preview .ytp-tooltip-text-wrapper {
+  padding: 5px 6px 2px !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-tooltip.ytp-preview .ytp-tooltip-text,
+.html5-video-player.yt-lg-active .ytp-tooltip.ytp-preview .ytp-tooltip-title {
+  background: transparent !important;
+  text-shadow: none !important;
+  color: rgba(255, 255, 255, 0.94) !important;
+  font-weight: 600 !important;
+}
+
+/* Strip YouTube's default blurred/dark outer tooltip wrapper box completely while keeping a crisp, blur-free pill */
+html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview),
+html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview)::before,
+html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview)::after,
+html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview) *:not(.ytp-tooltip-text),
+html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview) *:not(.ytp-tooltip-text)::before,
+html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview) *:not(.ytp-tooltip-text)::after {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  filter: none !important;
+  -webkit-filter: none !important;
+  box-shadow: none !important;
+  border: none !important;
+}
+
+html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview) .ytp-tooltip-text {
+  border-radius: 999px !important;
+  padding: 5px 11px !important;
+  background: rgba(16, 18, 24, 0.84) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  color: #ffffff !important;
+}
+
+/* ============================================================================
+   Subtitles / Captions (Real-Time WebGL Liquid Glass Card + Refined Typography)
+   ============================================================================ */
+
+/* Keep bottom subtitles lifted cleanly above the pinned / typing control bar during .ytp-autohide */
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .ytp-caption-window-bottom,
+.html5-video-player.yt-lg-active.ytdm-typing.ytp-autohide .ytp-caption-window-bottom {
+  margin-bottom: 62px !important;
+}
+
+.html5-video-player.yt-lg-active.ytp-big-mode.yt-lg-pinned.ytp-autohide .ytp-caption-window-bottom,
+.html5-video-player.yt-lg-active.ytp-big-mode.ytdm-typing.ytp-autohide .ytp-caption-window-bottom {
+  margin-bottom: 84px !important;
+}
+
+/* Place captions cleanly above .yt-lg-canvas (59) and below timeline (61) & Settings popup (70) */
+.html5-video-player.yt-lg-active.yt-lg-caption-glass:not(.yt-lg-miniplayer) .ytp-caption-window-container {
+  z-index: 60 !important;
+}
+
+/* Disable YouTube's margin transition on standard captions so our spring drives BOTH glass & text 1:1;
+   keep smooth ease-in-out transition on auto-generated rollup captions! */
+.html5-video-player.yt-lg-active.yt-lg-caption-glass:not(.yt-lg-miniplayer) .ytp-caption-window-bottom:not(.ytp-caption-window-rollup) {
+  transition: none !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-caption-glass:not(.yt-lg-miniplayer) .ytp-caption-window-bottom.ytp-caption-window-rollup {
+  transition: margin-bottom 0.24s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-caption-glass:not(.yt-lg-miniplayer) .caption-window,
+.html5-video-player.yt-lg-active.yt-lg-caption-glass:not(.yt-lg-miniplayer) .captions-text,
+.html5-video-player.yt-lg-active.yt-lg-caption-glass:not(.yt-lg-miniplayer) .caption-visual-line,
+.html5-video-player.yt-lg-active.yt-lg-caption-glass:not(.yt-lg-miniplayer) .ytp-caption-segment {
+  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-caption-glass:not(.yt-lg-miniplayer) .caption-window.yt-lg-caption-ghost {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-caption-glass:not(.yt-lg-miniplayer) .caption-window:not(.ytp-caption-window-rollup) .captions-text {
+  display: inline-block !important;
+  transform-origin: center center !important;
+  will-change: transform;
+}
+
+/* Force pure white + Proportional Sans-Serif ("Sans-Serif Cân Xứng") across all captions (manual & auto-generated) */
+.html5-video-player.yt-lg-active.yt-lg-caption-glass:not(.yt-lg-miniplayer) .ytp-caption-segment,
+.html5-video-player.yt-lg-active.yt-lg-caption-glass:not(.yt-lg-miniplayer) .ytp-caption-segment * {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  font-family: "YouTube Noto", "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", "Arial Unicode MS", Arial, Helvetica, Verdana, "PT Sans Caption", sans-serif !important;
+  font-variant: normal !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-caption-glass:not(.yt-lg-miniplayer) .ytp-caption-segment {
+  font-size: calc(clamp(13px, 1.38vw, 18px) * var(--yt-lg-sub-scale, 1)) !important;
+  line-height: 1.38 !important;
+  font-weight: 500 !important;
+  letter-spacing: 0.01em !important;
+  text-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.58) !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-caption-glass.ytp-big-mode:not(.yt-lg-miniplayer) .ytp-caption-segment {
+  font-size: calc(clamp(17px, 1.55vw, 24px) * var(--yt-lg-sub-scale, 1)) !important;
+}
+
+/* Disable & hide YouTube's native Subtitles "Options" button when KiraGlass Subtitles is enabled */
+.html5-video-player.yt-lg-active.yt-lg-caption-glass .ytp-settings-menu .ytp-panel-options {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+/* Injected KiraGlass Subtitle Size control inside YouTube's Subtitles language panel */
+.yt-lg-sub-size-box {
+  box-sizing: border-box !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  padding: 2px 12px 8px !important;
+  overflow: hidden !important;
+  user-select: none !important;
+  cursor: default !important;
+}
+
+.yt-lg-sub-divider {
+  height: 1px !important;
+  margin: 4px 0 9px !important;
+  background: rgba(255, 255, 255, 0.22) !important;
+  border-radius: 999px !important;
+}
+
+.yt-lg-sub-size-head {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+  margin-bottom: 5px !important;
+  font-size: 11.5px !important;
+  font-weight: 500 !important;
+  color: rgba(255, 255, 255, 0.92) !important;
+  line-height: 1.2 !important;
+}
+
+.yt-lg-sub-size-label {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+
+.yt-lg-sub-size-val {
+  flex: 0 0 auto !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  font-variant-numeric: tabular-nums !important;
+  color: rgba(255, 255, 255, 0.82) !important;
+}
+
+.yt-lg-sub-size-slider {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  width: 100% !important;
+  height: 4px !important;
+  margin: 4px 0 2px !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.26) !important;
+  outline: none !important;
+  cursor: pointer !important;
+}
+
+.yt-lg-sub-size-slider::-webkit-slider-thumb {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  width: 14px !important;
+  height: 14px !important;
+  border-radius: 50% !important;
+  background: #ffffff !important;
+  border: none !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45) !important;
+  cursor: pointer !important;
+  transition: transform 0.12s ease !important;
+}
+
+.yt-lg-sub-size-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.14) !important;
+}
+
+/* ============================================================================
+   iPhone-Style Control Bar Layout Editor ("Sắp xếp bố cục")
+   ============================================================================ */
+
+/* Injected "Sắp xếp bố cục" native toggle row inside YouTube Main Settings menu */
+.yt-lg-layout-menuitem {
+  border-top: 1px solid rgba(255, 255, 255, 0.14) !important;
+  margin-top: 2px !important;
+}
+
+.yt-lg-layout-menuitem .ytp-menuitem-icon svg {
+  width: 20px !important;
+  height: 20px !important;
+  display: block !important;
+}
+
+.yt-lg-layout-menuitem .ytp-menuitem-content {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  gap: 8px !important;
+}
+
+.yt-lg-layout-reset-mini {
+  width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.12) !important;
+  color: rgba(255, 255, 255, 0.92) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
+  transition: background 0.14s ease, transform 0.14s ease !important;
+}
+
+.yt-lg-layout-reset-mini:hover {
+  background: rgba(255, 255, 255, 0.26) !important;
+  transform: scale(1.08) !important;
+}
+
+.yt-lg-layout-reset-mini svg {
+  width: 13px !important;
+  height: 13px !important;
+  display: block !important;
+  pointer-events: none !important;
+}
+
+/* Tactile grab cursors while Layout Edit mode is active */
+.html5-video-player.yt-lg-active.yt-lg-layout-edit [data-yt-lg-pill="1"]:not(.ytp-popup):not(.ytp-contextmenu),
+.html5-video-player.yt-lg-active.yt-lg-layout-edit .yt-lg-center-play {
+  cursor: grab !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-is-reordering,
+.html5-video-player.yt-lg-active.yt-lg-is-reordering * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  cursor: grabbing !important;
+}
+
+/* Keep control bar pinned visible & hide noisy hover tooltips while carrying a detached pill */
+.html5-video-player.yt-lg-active.yt-lg-is-reordering .ytp-chrome-bottom,
+.html5-video-player.yt-lg-active.yt-lg-is-reordering.ytp-autohide .ytp-chrome-bottom {
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-is-reordering .ytp-tooltip {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.html5-video-player.yt-lg-active .yt-lg-dragging-pill {
+  position: relative !important;
+  z-index: 75 !important;
+}
+
+/* Gently tuck & dim the flanking Seek buttons when center Play/Pause pops loose */
+.html5-video-player.yt-lg-active.yt-lg-center-dragging .yt-lg-seek-btn {
+  opacity: 0.28 !important;
+  transform: scale(0.82) !important;
+  transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.22, 1.3, 0.36, 1) !important;
+  pointer-events: none !important;
+}
+
+/* Ensure left/right control flex rows never collapse when a pill is moved across sides */
+.html5-video-player.yt-lg-active .ytp-left-controls,
+.html5-video-player.yt-lg-active .ytp-right-controls {
+  min-width: 1px !important;
+}
+
+/* Preserve clean horizontal flex alignment when right-side control groups (.ytp-right-controls-left / -right)
+   are dragged into .ytp-left-controls — ONLY target visible tagged children ([data-yt-lg-pill-child="1"])
+   so YouTube's class-hidden buttons (like stray '>' chevron) NEVER unhide! */
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-right-controls-left,
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-right-controls-right {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  flex: 0 0 auto !important;
+  height: 100% !important;
+  margin: 0 !important;
+  padding: 0 4px !important;
+  gap: 0 !important;
+  vertical-align: top !important;
+  float: none !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-right-controls-left > [data-yt-lg-pill-child="1"]:not(.ytdm-composer),
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-right-controls-right > [data-yt-lg-pill-child="1"]:not(.ytdm-composer) {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex: 0 0 auto !important;
+  height: 100% !important;
+  width: 40px !important;
+  min-width: 40px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  line-height: 1 !important;
+  vertical-align: middle !important;
+  float: none !important;
+  position: relative !important;
+  top: 0 !important;
+  bottom: auto !important;
+  box-sizing: border-box !important;
+}
+
+.html5-video-player.yt-lg-active.ytp-big-mode .ytp-left-controls > .ytp-right-controls-left > [data-yt-lg-pill-child="1"]:not(.ytdm-composer),
+.html5-video-player.yt-lg-active.ytp-big-mode .ytp-left-controls > .ytp-right-controls-right > [data-yt-lg-pill-child="1"]:not(.ytdm-composer) {
+  width: 48px !important;
+  min-width: 48px !important;
+}
+
+/* Hide any YouTube child that was natively hidden inside .ytp-right-controls (prevents stray '>' chevron in .ytp-left-controls!) */
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-right-controls-left > [data-yt-lg-native-hidden="1"],
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-right-controls-right > [data-yt-lg-native-hidden="1"] {
+  display: none !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-right-controls-left > [data-yt-lg-pill-child="1"]:not(.ytdm-composer) > svg,
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-right-controls-right > [data-yt-lg-pill-child="1"]:not(.ytdm-composer) > svg {
+  display: block !important;
+  position: relative !important;
+  top: 0 !important;
+  bottom: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  width: var(--yt-lg-svg-w, 24px) !important;
+  height: var(--yt-lg-svg-h, 24px) !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-right-controls-left > .ytdm-toggle > svg {
+  width: var(--yt-lg-svg-w, 24px) !important;
+  height: var(--yt-lg-svg-h, 24px) !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-right-controls-left > .yt-lg-pin-btn > svg {
+  width: 22px !important;
+  height: 22px !important;
+}
+
+/* Keep YouTube's Autoplay switch & Subtitles CC icon dead-center vertically & native-sized when moved into .ytp-left-controls */
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-right-controls-left .ytp-autonav-toggle-button-container {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  position: relative !important;
+  height: 100% !important;
+  top: 0 !important;
+  bottom: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-right-controls-left .ytp-autonav-toggle-button {
+  position: relative !important;
+  top: 0 !important;
+  bottom: auto !important;
+  margin: 0 !important;
+  transform: none !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-right-controls-left .ytp-subtitles-button > svg {
+  width: var(--yt-lg-svg-w, 26px) !important;
+  height: var(--yt-lg-svg-h, 26px) !important;
+}
+
+.html5-video-player.yt-lg-active.ytp-big-mode .ytp-left-controls > .ytp-right-controls-left .ytp-subtitles-button > svg {
+  width: var(--yt-lg-svg-w, 30px) !important;
+  height: var(--yt-lg-svg-h, 30px) !important;
+}
+
+/* Keep Danmaku comment composer cleanly aligned inside moved .ytp-right-controls-left on the left side */
+.html5-video-player.yt-lg-active .ytp-left-controls > .ytp-right-controls-left > .ytdm-composer:not(.ytdm-hidden):not([hidden]) {
+  display: inline-flex !important;
+  align-items: center !important;
+  height: 100% !important;
+  margin: 0 !important;
+  top: 0 !important;
+}
+
+/* Preserve exact vertical centering when left-side pills (Play, Prev, Next, Volume, Time, Chapter) are dragged into .ytp-right-controls */
+.html5-video-player.yt-lg-active:not(.yt-lg-center-mode) .ytp-right-controls > .ytp-play-button:not([hidden]):not([style*="display: none"]):not([style*="display:none"]),
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-prev-button:not([hidden]):not([style*="display: none"]):not([style*="display:none"]),
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-next-button:not([hidden]):not([style*="display: none"]):not([style*="display:none"]),
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-volume-area:not([hidden]):not([style*="display: none"]):not([style*="display:none"]),
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-time-display:not([hidden]):not([style*="display: none"]):not([style*="display:none"]),
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-chapter-container:not([hidden]):not([style*="display: none"]):not([style*="display:none"]) {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 100% !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  line-height: 1 !important;
+  vertical-align: top !important;
+  top: 0 !important;
+  bottom: auto !important;
+  float: none !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-volume-area > .ytp-mute-button {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 100% !important;
+  width: 40px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  line-height: 1 !important;
+  vertical-align: middle !important;
+  top: 0 !important;
+}
+
+.html5-video-player.yt-lg-active.ytp-big-mode .ytp-right-controls > .ytp-volume-area > .ytp-mute-button {
+  width: 48px !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-volume-area > .ytp-mute-button > svg,
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-play-button > svg,
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-prev-button > svg,
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-next-button > svg {
+  display: block !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  top: 0 !important;
+}
+
+/* Keep .ytp-volume-panel as inline-block so inner .ytp-volume-slider fills 100% width instead of collapsing to 0px in flex! */
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-volume-area > .ytp-volume-panel {
+  display: inline-block !important;
+  vertical-align: middle !important;
+  height: 100% !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-volume-area .ytp-volume-slider {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-time-display > .ytp-time-wrapper,
+.html5-video-player.yt-lg-active .ytp-right-controls > .ytp-time-display .ytp-time-contents {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 100% !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  line-height: 1 !important;
+  top: 0 !important;
+}
+
+/* Keep YouTube's bottom Play button strictly hidden in Center Play mode regardless of left/right side */
+.html5-video-player.yt-lg-active.yt-lg-center-mode .ytp-chrome-controls .ytp-play-button,
+.html5-video-player.yt-lg-active.yt-lg-center-mode .ytp-right-controls > .ytp-play-button:not([hidden]):not([style*="display: none"]):not([style*="display:none"]),
+.html5-video-player.yt-lg-active.yt-lg-center-mode .ytp-left-controls > .ytp-play-button:not([hidden]):not([style*="display: none"]):not([style*="display:none"]) {
+  display: none !important;
+}
+
+/* Clean Liquid Glass Drop-Zone Dock Indicator (Bottom-Left or Center Video) */
+.yt-lg-dock-indicator {
+  position: absolute !important;
+  pointer-events: none !important;
+  z-index: 64 !important;
+  border-radius: 999px !important;
+  border: 1.5px dashed rgba(255, 255, 255, 0.72) !important;
+  background: rgba(255, 255, 255, 0.14) !important;
+  box-sizing: border-box !important;
+  opacity: 0;
+  transform: scale(0.76);
+  transition: opacity 0.18s ease, transform 0.24s cubic-bezier(0.22, 1.38, 0.36, 1) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+.yt-lg-dock-indicator.is-visible {
+  opacity: 1 !important;
+  transform: scale(1) !important;
+}
+
+.yt-lg-dock-label {
+  position: absolute !important;
+  bottom: calc(100% + 10px) !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  white-space: nowrap !important;
+  padding: 5px 11px !important;
+  border-radius: 999px !important;
+  background: rgba(16, 18, 24, 0.86) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  color: #ffffff !important;
+  font-family: "YouTube Noto", "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  line-height: 1.25 !important;
+  pointer-events: none !important;
+}
+
+.yt-lg-dock-indicator.is-left-edge .yt-lg-dock-label {
+  left: 0 !important;
+  transform: none !important;
 }

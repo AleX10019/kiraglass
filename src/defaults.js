@@ -6,32 +6,36 @@
     language: 'vi',            // 'vi' | 'en' | 'ja' | 'zh' | 'ko'
 
     // Core Liquid Glass WebGL params
-    blurRadiusPx: 4,           // 0 .. 40 (Gaussian blur radius in CSS px)
-    edgeMapStart: 0.85,        // 0 .. 1 (portion of border radius where refraction starts)
+    blurRadiusPx: 6,           // 0 .. 40 (Gaussian blur radius in CSS px)
+    edgeMapStart: 0.9,         // 0 .. 1 (portion of border radius where refraction starts)
     edgeMapMaxPx: 0,           // 0 .. 120 (0 = unlimited opposite-edge raymarch cap)
-    refractionStrength: 1.0,   // 0 .. 2.0 (multiplier on q mapping curve)
+    refractionStrength: 1.12,  // 0 .. 2.0 (multiplier on q mapping curve)
     edgeCurvePower: 0.25,      // 0.15 .. 1.0 (lens falloff exponent)
 
     // Optical & Material params
-    chromaticAberration: 1.4,  // 0 .. 10 (px RGB dispersion near curved edge)
+    chromaticAberration: 1.3,  // 0 .. 10 (px RGB dispersion near curved edge)
     specularIntensity: 0,      // 0 .. 1.0 (Fresnel / directional glass bevel highlight)
     tintColor: '#14161c',      // Hex tint color for glass readability
-    tintOpacity: 0.32,         // 0 .. 0.75
-    saturation: 1.3,           // 0.5 .. 2.2 (Apple-style vibrancy boost)
-    brightness: 1.02,          // 0.6 .. 1.5
+    tintOpacity: 0.41,         // 0 .. 0.75
+    saturation: 2.2,           // 0.5 .. 2.2 (Apple-style vibrancy boost)
+    brightness: 0.9,           // 0.6 .. 1.5
     shadowOpacity: 0,          // 0 .. 0.8 (soft drop shadow under pills)
 
     // Icon & Timeline Overlay Styling
-    iconOpacity: 0.86,         // 0.2 .. 1.0 (opacity for icons, text & timeline)
+    iconOpacity: 0.84,         // 0.2 .. 1.0 (opacity for icons, text & timeline)
     blendMode: 'plus-lighter', // 'plus-lighter' (Add) | 'screen' | 'normal'
 
     // Shape & Geometry params
     playButtonPosition: 'center', // 'center' (giữa video + tua nhanh/chậm) | 'bottom' (dưới thanh điều khiển)
     centerSeekSeconds: 10,        // 5 | 10 | 15 | 30 (giây tua cho 2 nút bên cạnh)
     autoBorderRadius: true,       // Follow YouTube pill border-radius automatically
-    borderRadiusPx: 20,        // Manual border-radius when autoBorderRadius is false
+    borderRadiusPx: 40,        // Manual border-radius when autoBorderRadius is false
     shapePaddingPx: 0,         // -4 .. 6 (fine-tune capsule inset/outset)
-    rightControlsMode: 'grouped', // 'grouped' | 'split' | 'individual'
+    rightControlsMode: 'grouped', // 'grouped' | 'split'
+    pinControlBar: false,      // Keep bottom video control bar pinned & visible even when not hovering
+    layoutEdit: false,         // Enable pull-to-detach iPhone-style layout arrangement on player bar
+    customLayout: { leftOrder: [], rightOrder: [] }, // Per-profile custom slot ordering for control bar
+    subtitleScale: 1.0,        // 0.6 .. 1.8 (custom font scale for Liquid Glass subtitles)
 
     // Target YouTube control shapes
     targets: {
@@ -40,38 +44,43 @@
       time: true,              // Time display pill (0:05 / 5:31)
       chapter: true,           // Chapter title pill
       rightControls: true,     // Right controls rounded bar
-      settingsPopup: true      // Settings & Right-click context menu popups
+      settingsPopup: true,     // Settings & Right-click context menu popups
+      subtitles: true          // Subtitles / Closed Captions (CC) Liquid Glass card
     },
 
     // Performance & Quality
     blurDownscale: 0.5,        // 0.5 (fast) | 1.0 (ultra sharp blur)
-    maxDpr: 2                  // 1 | 1.5 | 2
+    maxDpr: 2,                 // 1 | 1.5 | 2
+    renderSyncMode: 'screen'   // 'screen' (Display V-Sync) | 'video' (Video FPS V-Sync)
   };
 
   const PRESETS = {
     default: {
       name: 'Default',
       values: {
-        blurRadiusPx: 4,
-        edgeMapStart: 0.85,
+        blurRadiusPx: 6,
+        edgeMapStart: 0.9,
         edgeMapMaxPx: 0,
-        refractionStrength: 1.0,
+        refractionStrength: 1.12,
         edgeCurvePower: 0.25,
-        chromaticAberration: 1.4,
+        chromaticAberration: 1.3,
         specularIntensity: 0,
         tintColor: '#14161c',
-        tintOpacity: 0.32,
-        saturation: 1.3,
-        brightness: 1.02,
+        tintOpacity: 0.41,
+        saturation: 2.2,
+        brightness: 0.9,
         shadowOpacity: 0,
-        iconOpacity: 0.86,
+        iconOpacity: 0.84,
         blendMode: 'plus-lighter',
         playButtonPosition: 'center',
         centerSeekSeconds: 10,
         autoBorderRadius: true,
-        borderRadiusPx: 20,
+        borderRadiusPx: 40,
         shapePaddingPx: 0,
-        rightControlsMode: 'grouped'
+        rightControlsMode: 'grouped',
+        pinControlBar: false,
+        layoutEdit: false,
+        customLayout: { leftOrder: [], rightOrder: [] }
       }
     }
   };
@@ -96,6 +105,38 @@
       parseInt(clean.slice(2, 4), 16) / 255,
       parseInt(clean.slice(4, 6), 16) / 255
     ];
+  }
+
+  const VALID_LAYOUT_TOKEN = /^(play|prev|next|volume|time|chapter|rc-left|rc-right|settings|ext:[a-zA-Z0-9_.:#-]{1,64})$/;
+
+  function sanitizeCustomLayout(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const seen = new Set();
+    const cleanList = (arr) => {
+      if (!Array.isArray(arr)) return [];
+      const out = [];
+      for (const item of arr) {
+        if (typeof item !== 'string') continue;
+        const tok = item.trim();
+        if (!VALID_LAYOUT_TOKEN.test(tok) || seen.has(tok)) continue;
+        seen.add(tok);
+        out.push(tok);
+        if (out.length >= 20) break;
+      }
+      return out;
+    };
+    return {
+      leftOrder: cleanList(src.leftOrder),
+      rightOrder: cleanList(src.rightOrder)
+    };
+  }
+
+  function hasCustomLayout(layout) {
+    if (!layout || typeof layout !== 'object') return false;
+    return (
+      (Array.isArray(layout.leftOrder) && layout.leftOrder.length > 0) ||
+      (Array.isArray(layout.rightOrder) && layout.rightOrder.length > 0)
+    );
   }
 
   function mergeSettings(raw) {
@@ -132,19 +173,25 @@
       autoBorderRadius: typeof src.autoBorderRadius === 'boolean' ? src.autoBorderRadius : DEFAULT_SETTINGS.autoBorderRadius,
       borderRadiusPx: clamp(src.borderRadiusPx, 0, 40, DEFAULT_SETTINGS.borderRadiusPx),
       shapePaddingPx: clamp(src.shapePaddingPx, -4, 6, DEFAULT_SETTINGS.shapePaddingPx),
-      rightControlsMode: ['grouped', 'split', 'individual'].includes(src.rightControlsMode)
+      rightControlsMode: ['grouped', 'split'].includes(src.rightControlsMode)
         ? src.rightControlsMode
         : DEFAULT_SETTINGS.rightControlsMode,
+      pinControlBar: typeof src.pinControlBar === 'boolean' ? src.pinControlBar : DEFAULT_SETTINGS.pinControlBar,
+      layoutEdit: typeof src.layoutEdit === 'boolean' ? src.layoutEdit : DEFAULT_SETTINGS.layoutEdit,
+      customLayout: sanitizeCustomLayout(src.customLayout),
+      subtitleScale: clamp(src.subtitleScale, 0.6, 1.8, DEFAULT_SETTINGS.subtitleScale),
       targets: {
         playControls: typeof srcTargets.playControls === 'boolean' ? srcTargets.playControls : DEFAULT_SETTINGS.targets.playControls,
         volume: typeof srcTargets.volume === 'boolean' ? srcTargets.volume : DEFAULT_SETTINGS.targets.volume,
         time: typeof srcTargets.time === 'boolean' ? srcTargets.time : DEFAULT_SETTINGS.targets.time,
         chapter: typeof srcTargets.chapter === 'boolean' ? srcTargets.chapter : DEFAULT_SETTINGS.targets.chapter,
         rightControls: typeof srcTargets.rightControls === 'boolean' ? srcTargets.rightControls : DEFAULT_SETTINGS.targets.rightControls,
-        settingsPopup: typeof srcTargets.settingsPopup === 'boolean' ? srcTargets.settingsPopup : DEFAULT_SETTINGS.targets.settingsPopup
+        settingsPopup: typeof srcTargets.settingsPopup === 'boolean' ? srcTargets.settingsPopup : DEFAULT_SETTINGS.targets.settingsPopup,
+        subtitles: typeof srcTargets.subtitles === 'boolean' ? srcTargets.subtitles : DEFAULT_SETTINGS.targets.subtitles
       },
       blurDownscale: src.blurDownscale === 1 ? 1 : 0.5,
-      maxDpr: clamp(src.maxDpr, 1, 2, DEFAULT_SETTINGS.maxDpr)
+      maxDpr: clamp(src.maxDpr, 1, 2, DEFAULT_SETTINGS.maxDpr),
+      renderSyncMode: src.renderSyncMode === 'video' ? 'video' : 'screen'
     };
   }
 
@@ -194,6 +241,8 @@
     DEFAULT_SETTINGS,
     PRESETS,
     mergeSettings,
+    sanitizeCustomLayout,
+    hasCustomLayout,
     hexToRgb01,
     sanitizeProfileName,
     sanitizeProfilesStore,

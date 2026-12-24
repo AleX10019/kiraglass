@@ -79,7 +79,8 @@
     'time',
     'chapter',
     'rightControls',
-    'settingsPopup'
+    'settingsPopup',
+    'subtitles'
   ];
 
   // ---------------------------------------------------------------------------
@@ -114,20 +115,20 @@
   }
 
   function drawPreviewBackdrop(ctx, w, h, phase) {
-    // Rich dark YouTube-video-like scene with crisp geometric grid & vivid glow waves
-    // so the user clearly sees blur, refraction bending, chromatic dispersion, and specular rim!
+    // Clean, high-contrast studio backdrop (neutral dark charcoal + warm/cool light sweeps + crisp reference grid)
+    // designed so refraction bending, Gaussian blur, and RGB dispersion read clearly without neon clutter.
     const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0, '#0f172a');
-    grad.addColorStop(0.5, '#1e1b4b');
-    grad.addColorStop(1, '#090d16');
+    grad.addColorStop(0, '#131417');
+    grad.addColorStop(0.55, '#1a1c20');
+    grad.addColorStop(1, '#0e0f12');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Animated vibrant light orbs (simulating bright colorful video scenes)
+    // Soft cinematic light pools (warm amber, crisp daylight, subtle steel blue)
     const orbs = [
-      { x: w * (0.2 + 0.14 * Math.sin(phase * 0.8 + pointerOffsetX)), y: h * 0.65, r: 70, c1: 'rgba(255, 65, 115, 0.92)', c2: 'rgba(255, 65, 115, 0)' },
-      { x: w * (0.55 + 0.16 * Math.cos(phase * 0.65 + pointerOffsetX)), y: h * 0.55, r: 82, c1: 'rgba(56, 189, 248, 0.88)', c2: 'rgba(56, 189, 248, 0)' },
-      { x: w * (0.85 + 0.12 * Math.sin(phase * 0.9 - pointerOffsetX)), y: h * 0.7, r: 68, c1: 'rgba(168, 85, 247, 0.9)', c2: 'rgba(168, 85, 247, 0)' }
+      { x: w * (0.22 + 0.14 * Math.sin(phase * 0.75 + pointerOffsetX)), y: h * 0.64, r: 78, c1: 'rgba(255, 168, 92, 0.58)', c2: 'rgba(255, 168, 92, 0)' },
+      { x: w * (0.56 + 0.15 * Math.cos(phase * 0.62 + pointerOffsetX)), y: h * 0.52, r: 86, c1: 'rgba(220, 232, 248, 0.52)', c2: 'rgba(220, 232, 248, 0)' },
+      { x: w * (0.84 + 0.11 * Math.sin(phase * 0.85 - pointerOffsetX)), y: h * 0.72, r: 72, c1: 'rgba(92, 168, 255, 0.54)', c2: 'rgba(92, 168, 255, 0)' }
     ];
     for (const o of orbs) {
       const rg = ctx.createRadialGradient(o.x, o.y, 4, o.x, o.y, o.r);
@@ -137,31 +138,31 @@
       ctx.fillRect(0, 0, w, h);
     }
 
-    // Crisp grid lines (just like the user's screenshot!) so lens bending along edges pops unmistakably
-    const shiftX = ((phase * 18 + pointerOffsetX * 60) % 20 + 20) % 20;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    // Crisp calibration grid so glass edge refraction is immediately legible
+    const shiftX = ((phase * 16 + pointerOffsetX * 56) % 22 + 22) % 22;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let x = -20 + shiftX; x < w + 20; x += 20) {
+    for (let x = -22 + shiftX; x < w + 22; x += 22) {
       ctx.moveTo(x, 0);
       ctx.lineTo(x, h);
     }
-    for (let y = 10; y < h; y += 20) {
+    for (let y = 11; y < h; y += 22) {
       ctx.moveTo(0, y);
       ctx.lineTo(w, y);
     }
     ctx.stroke();
 
-    // High-contrast diagonal ribbon across the pill line
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-    ctx.lineWidth = 5;
+    // Clean high-contrast light ribbon across the pill line to showcase lens distortion
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.68)';
+    ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.moveTo(0, h * 0.82);
+    ctx.moveTo(0, h * 0.8);
     ctx.bezierCurveTo(
       w * 0.3,
-      h * (0.42 + 0.15 * Math.sin(phase + pointerOffsetX)),
+      h * (0.44 + 0.14 * Math.sin(phase + pointerOffsetX)),
       w * 0.7,
-      h * (0.92 - 0.15 * Math.cos(phase)),
+      h * (0.9 - 0.14 * Math.cos(phase)),
       w,
       h * 0.52
     );
@@ -618,7 +619,13 @@
     for (const { key, fmt } of SLIDERS) {
       const input = document.getElementById(key);
       const valEl = document.getElementById(`val_${key}`);
-      if (input) input.value = String(settings[key]);
+      if (input) {
+        input.value = String(settings[key]);
+        const min = Number(input.min);
+        const max = Number(input.max);
+        const pct = max > min ? Math.max(0, Math.min(100, ((settings[key] - min) / (max - min)) * 100)) : 0;
+        input.style.setProperty('--fill', `${pct.toFixed(1)}%`);
+      }
       if (valEl) valEl.textContent = fmt(settings[key]);
     }
 
@@ -629,6 +636,21 @@
     const radiusSlider = document.getElementById('borderRadiusPx');
     if (autoRadius) autoRadius.checked = settings.autoBorderRadius;
     if (radiusSlider) radiusSlider.disabled = settings.autoBorderRadius;
+
+    const pinBar = document.getElementById('pinControlBar');
+    if (pinBar) pinBar.checked = Boolean(settings.pinControlBar);
+
+    const layoutEditToggle = document.getElementById('layoutEdit');
+    if (layoutEditToggle) layoutEditToggle.checked = Boolean(settings.layoutEdit);
+    const resetLayoutBtn = document.getElementById('resetLayoutBtn');
+    if (resetLayoutBtn) {
+      const hasCustom = Boolean(
+        settings.customLayout &&
+        ((settings.customLayout.leftOrder && settings.customLayout.leftOrder.length > 0) ||
+          (settings.customLayout.rightOrder && settings.customLayout.rightOrder.length > 0))
+      );
+      resetLayoutBtn.hidden = !hasCustom;
+    }
 
     for (const key of TARGET_KEYS) {
       const cb = document.getElementById(`target_${key}`);
@@ -649,6 +671,7 @@
     syncSegmented('blendMode', settings.blendMode);
     syncSegmented('blurDownscale', settings.blurDownscale);
     syncSegmented('maxDpr', settings.maxDpr);
+    syncSegmented('renderSyncMode', settings.renderSyncMode);
 
     // Preset & custom profile chips highlight
     renderQuickProfileChips();
@@ -709,7 +732,9 @@
   }
 
   function cloneSettingsSnapshot(src) {
-    return mergeSettings(JSON.parse(JSON.stringify(src)));
+    const snap = mergeSettings(JSON.parse(JSON.stringify(src)));
+    snap.layoutEdit = false;
+    return snap;
   }
 
   function formatProfileSummary(cfg) {
@@ -946,7 +971,7 @@
 
   function exportProfilesJson() {
     const payload = {
-      app: 'YouTube Liquid Glass',
+      app: 'KiraGlass',
       version: 1,
       exportedAt: new Date().toISOString(),
       currentSettings: cloneSettingsSnapshot(settings),
@@ -957,7 +982,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'youtube-liquid-glass-profiles.json';
+    a.download = 'kiraglass-profiles.json';
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1132,6 +1157,34 @@
       });
     }
 
+    // Pin control bar always visible
+    const pinBar = document.getElementById('pinControlBar');
+    if (pinBar) {
+      pinBar.addEventListener('change', () => {
+        commitSettings((s) => {
+          s.pinControlBar = pinBar.checked;
+        });
+      });
+    }
+
+    // Layout arrangement mode toggle & reset
+    const layoutEditToggle = document.getElementById('layoutEdit');
+    if (layoutEditToggle) {
+      layoutEditToggle.addEventListener('change', () => {
+        commitSettings((s) => {
+          s.layoutEdit = layoutEditToggle.checked;
+        });
+      });
+    }
+    const resetLayoutBtn = document.getElementById('resetLayoutBtn');
+    if (resetLayoutBtn) {
+      resetLayoutBtn.addEventListener('click', () => {
+        commitSettings((s) => {
+          s.customLayout = { leftOrder: [], rightOrder: [] };
+        });
+      });
+    }
+
     // Target checkboxes
     for (const key of TARGET_KEYS) {
       const cb = document.getElementById(`target_${key}`);
@@ -1170,6 +1223,9 @@
     });
     bindSegmented('maxDpr', (s, v) => {
       s.maxDpr = Number(v);
+    });
+    bindSegmented('renderSyncMode', (s, v) => {
+      s.renderSyncMode = v === 'video' ? 'video' : 'screen';
     });
 
     // GitHub update check & download
@@ -1216,6 +1272,14 @@
       settings = mergeSettings(res ? res[STORAGE_KEY] : DEFAULT_SETTINGS);
       loadProfilesStore(finishBootstrap);
     });
+    if (chrome.storage.onChanged) {
+      chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName !== 'sync' || !changes[STORAGE_KEY]) return;
+        const incoming = mergeSettings(changes[STORAGE_KEY].newValue);
+        settings = incoming;
+        renderUI();
+      });
+    }
   } else {
     loadProfilesStore(finishBootstrap);
   }

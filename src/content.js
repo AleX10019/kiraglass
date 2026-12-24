@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const { STORAGE_KEY, DEFAULT_SETTINGS, mergeSettings } = window.YTLiquidGlassConfig;
+  const { STORAGE_KEY, DEFAULT_SETTINGS, mergeSettings, sanitizeCustomLayout, hasCustomLayout } = window.YTLiquidGlassConfig;
   const { createLiquidGlassRenderer } = window.YTLiquidGlassRenderer;
   const i18nT = (key, vars) =>
     window.YTLiquidGlassI18n
@@ -10,6 +10,16 @@
 
   let currentSettings = mergeSettings(DEFAULT_SETTINGS);
   const controllers = new Map(); // playerEl -> PlayerGlassController
+
+  function persistSettingsPatch(patch) {
+    currentSettings = mergeSettings({ ...currentSettings, ...patch });
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
+      try {
+        chrome.storage.sync.set({ [STORAGE_KEY]: currentSettings });
+      } catch (_err) { /* ignore */ }
+    }
+    applySettings(currentSettings);
+  }
 
   // ---------------------------------------------------------------------------
   // Center Control Crisp Vector Icons (No Drop Shadows)
@@ -263,20 +273,20 @@
       this.dirtyFrames = 4;
       this.lastVideoTime = -1;
       this.lastGeometrySig = '';
+      this.lastCanvasBoxSig = '';
       this.taggedElements = new Set();
       this.taggedChildren = new Set();
       this.videoFrameCbId = null;
+      this.videoFrameId = 1;
+      this.lastRenderedVideoFrameId = -1;
       this.boundVideo = null;
       this.lastVideoUploadFailed = false;
 
-      // Center overlay state (created lazily when playButtonPosition === 'center')
-      this.centerCanvas = null;
-      this.centerRenderer = null;
+      // Center overlay DOM (rendered inside the unified WebGL canvas for 1x texture upload & 0 extra contexts!)
       this.centerContainer = null;
       this.centerPlayBtn = null;
       this.centerBackBtn = null;
       this.centerFwdBtn = null;
-      this.lastCenterGeometrySig = '';
       this.lastPlayState = '';
       this.lastSeekStepRendered = -1;
 
@@ -312,10 +322,52 @@
       this.wasContextOpen = false;
       this.wasControlsHidden = this.playerEl.classList.contains('ytp-autohide');
       this.lastAutohide = this.wasControlsHidden;
+      this.lastLayoutModeSig = '';
       this.controlsExit = null;
+      this.controlsVis = 1.0; // Continuous 0..1 visibility scalar for non-linear interruptible hover transitions
+      this.controlsDirPending = null; // null | 'out' | 'in'
+      this.isSleeping = false; // Zero-CPU / zero-GPU deep sleep when controls, popups, & subtitles are all inactive
       this.exitTransformedEls = new Set();
+      this.danmakuRipple = null; // Combo luminous liquid shockwave triggered by YouTube Danmaku comment launch
+      this.iconWaves = new Map(); // Individual control icon el -> spring wave state pushed by shockwave
+      this.pinBtn = null;
+      this.lastPinnedSec = -1;
+      this.wmEl = null;
+      this.wmLiftCur = 0;
+      this.lastControlsShiftY = 0;
+      this.fsResyncTimers = [];
+      this.volMorph = {
+        initialized: false, el: null,
+        lastLeft: 0, lastRight: 0,
+        tx: 0, vtx: 0, sx: 0, vsx: 0, sy: 0, vsy: 0
+      };
+      this.tooltipTilt = {
+        el: null, wasVisible: false, lastLeft: 0,
+        rz: 0, vrz: 0, ry: 0, vry: 0, sc: 1, vsc: 0
+      };
       this.lastSettingsEl = null;
       this.closingSettings = null;
+      this.captionStates = new Map();
+      this.captionSlots = []; // Persistent slots surviving YouTube's .caption-window DOM node recreation between lines!
+      this.captionObserver = null;
+      this.captionObservedNode = null;
+      this.subSizeSaveTimer = 0;
+      this.subPanelActive = false;
+      this.subPanelExpandedH = 0;
+      this.mainPanelLayoutActive = false;
+      this.mainPanelExpandedH = 0;
+      this.detachedDrag = null;
+      this.dockIndicatorEl = null;
+      this.nativeLayout = null;
+      this.lastAppliedLayoutSig = '';
+      this.isApplyingLayout = false;
+      this.layoutReapplyTimer = 0;
+      this.nextExtTokenIdx = 0;
+      this.layoutDirty = true;
+      this.cachedSnapshot = null;
+      this.lastSnapshotMs = 0;
+      this.lastVolMorphActive = false;
+      this.captionPointerDragging = false;
       this.popupMorph = {
         initialized: false,
         lastLeft: 0, lastRight: 0, lastTop: 0, lastBottom: 0,
@@ -353,7 +405,7 @@
       try {
         this.renderer = createLiquidGlassRenderer(this.canvas);
       } catch (err) {
-        console.warn('[YouTube Liquid Glass] WebGL init failed:', err);
+        console.warn('[KiraGlass] WebGL init failed:', err);
         this.dispose();
         return;
       }
@@ -367,6 +419,9 @@
       this.onContextRestored = () => {
         try {
           this.renderer = createLiquidGlassRenderer(this.canvas);
+          this.lastRenderedVideoFrameId = -1;
+          this.lastCanvasBoxSig = '';
+          this.lastGeometrySig = '';
           this.markDirty(6);
         } catch (_err) {
           // Ignore
@@ -375,26 +430,58 @@
       this.canvas.addEventListener('webglcontextlost', this.onContextLost, false);
       this.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false);
 
-      // Observe player class changes (ytp-autohide, ytp-big-mode, ytp-delhi-modern, playing/paused)
+      // Observe player class changes (ytp-autohide, ytdm-typing, ytp-big-mode, ytp-delhi-modern, playing/paused)
       this.classObserver = new MutationObserver(() => {
-        this.markDirty(16);
+        this.layoutDirty = true;
+        // Detect Theater / Fullscreen transitions directly on #movie_player (works even after SPA navigation!)
+        const modeSig = `${this.playerEl.classList.contains('ytp-fullscreen') ? 1 : 0}${this.playerEl.classList.contains('ytp-big-mode') ? 1 : 0}`;
+        if (this.lastLayoutModeSig && modeSig !== this.lastLayoutModeSig) {
+          this.schedulePlayerSizeResync(true);
+        }
+        this.lastLayoutModeSig = modeSig;
+
         // Track ONLY .ytp-autohide (NOT .ytp-autohide-active which lags ~100ms behind!) so Frame-0 is exact!
         const autohide = this.playerEl.classList.contains('ytp-autohide');
-        const prevAutohide = this.lastAutohide;
-        this.lastAutohide = autohide;
+        const pinned = this.isBottomPinned();
+        const effectiveHide = autohide && !pinned;
+        const prevHidden = this.lastAutohide;
+        this.lastAutohide = effectiveHide;
 
-        if (!autohide && prevAutohide) {
-          // Rising edge: controls just woke up from autohide -> cancel any exit & fly straight IN at Frame 0!
-          if (this.controlsExit) {
-            this.finishControlsExit(true);
-          }
-          this.wasControlsHidden = true;
+        if (pinned && this.controlsExit) {
+          this.wakeFromSleep();
+          this.interruptControlsExit();
+          this.markDirty(16);
           this.renderFrame(true);
-        } else if (autohide && !prevAutohide && !this.controlsExit && !this.isMiniplayerActive()) {
-          // Falling edge (fires ONCE per autohide transition): play bouncy iOS fly-out animation!
+          this.ensureLoop();
+          return;
+        }
+        if (!effectiveHide && prevHidden) {
+          // Rising edge: wake immediately at Frame-0; if mid-exit, smoothly reverse springs in-place!
+          this.wakeFromSleep();
+          this.markDirty(16);
+          if (this.controlsExit) {
+            this.interruptControlsExit();
+          } else {
+            this.wasControlsHidden = true;
+          }
+          this.renderFrame(true);
+          this.ensureLoop();
+          return;
+        }
+        if (effectiveHide && !prevHidden && !this.controlsExit && !this.isMiniplayerActive()) {
+          // Falling edge: begin continuous non-linear spring fly-out from current live positions & velocities!
+          this.wakeFromSleep();
+          this.markDirty(16);
           this.beginControlsExit();
           this.renderFrame(true);
+          this.ensureLoop();
+          return;
         }
+        // Stay in zero-overhead Deep Sleep on unrelated player class mutations while hidden!
+        if (this.isSleeping && effectiveHide) {
+          return;
+        }
+        this.markDirty(16);
         this.ensureLoop();
       });
       this.classObserver.observe(this.playerEl, {
@@ -404,10 +491,29 @@
 
       // Observe control bar child mutations (chapters, playlist buttons, volume expansion, popup menu)
       this.controlsObserver = new MutationObserver(() => {
-        this.markDirty(12);
-        // If Settings menu JUST opened, apply Frame-0 bottom-up launch transform synchronously BEFORE browser paint!
+        this.layoutDirty = true;
         const gearBtn = this.chromeControls && this.chromeControls.querySelector('.ytp-settings-button');
-        if (!this.wasSettingsOpen && gearBtn && gearBtn.getAttribute('aria-expanded') === 'true') {
+        const settingsJustOpened = Boolean(!this.wasSettingsOpen && gearBtn && gearBtn.getAttribute('aria-expanded') === 'true');
+        if (this.isSleeping && !settingsJustOpened) {
+          return;
+        }
+        this.markDirty(12);
+        if (currentSettings.enabled) {
+          this.ensurePinButton();
+          // Debounced (never synchronous microtask!) re-apply for late-injected 3rd-party buttons
+          if (!this.detachedDrag && !this.isApplyingLayout && hasCustomLayout(currentSettings.customLayout)) {
+            if (this.layoutReapplyTimer) window.clearTimeout(this.layoutReapplyTimer);
+            this.layoutReapplyTimer = window.setTimeout(() => {
+              this.layoutReapplyTimer = 0;
+              if (!this.disposed && currentSettings.enabled && !this.detachedDrag && !this.isApplyingLayout) {
+                this.applyCustomLayout(false);
+              }
+            }, 160);
+          }
+        }
+        // If Settings menu JUST opened, wake & apply Frame-0 launch transform synchronously BEFORE browser paint!
+        if (settingsJustOpened) {
+          this.wakeFromSleep();
           this.renderFrame(true);
         }
         this.ensureLoop();
@@ -421,6 +527,12 @@
 
       // Observe size changes
       this.resizeObserver = new ResizeObserver(() => {
+        this.layoutDirty = true;
+        if (this.isSleeping) {
+          this.lastGeometrySig = '';
+          this.lastPopupGeometrySig = '';
+          return;
+        }
         this.markDirty(10);
         this.ensureLoop();
       });
@@ -443,20 +555,22 @@
 
       this.onPointerEnter = (e) => {
         this.isPointerOverControls = true;
+        this.layoutDirty = true;
         updatePointerPos(e);
         this.markDirty(20);
-        this.ensureLoop();
+        if (!this.isVideoSyncLocked()) this.ensureLoop();
       };
       this.onPointerMove = (e) => {
         this.isPointerOverControls = true;
         updatePointerPos(e);
         this.markDirty(12);
-        this.ensureLoop();
+        if (!this.isVideoSyncLocked()) this.ensureLoop();
       };
       this.onPointerLeave = () => {
         this.isPointerOverControls = false;
+        updatePointerPos(null);
         this.markDirty(20);
-        this.ensureLoop();
+        if (!this.isVideoSyncLocked()) this.ensureLoop();
       };
       this.chromeBottom.addEventListener('pointerenter', this.onPointerEnter, { passive: true });
       this.chromeBottom.addEventListener('pointermove', this.onPointerMove, { passive: true });
@@ -464,16 +578,29 @@
 
       this.onPlayerPointerMove = (e) => {
         updatePointerPos(e);
+        if (
+          this.isSleeping &&
+          this.playerEl.classList.contains('ytp-autohide') &&
+          !this.isBottomPinned() &&
+          !this.isMiniplayerActive()
+        ) {
+          return;
+        }
         this.markDirty(10);
-        this.ensureLoop();
+        if (!this.isVideoSyncLocked()) this.ensureLoop();
       };
       this.onPlayerPointerLeave = () => {
         this.pointer.targetActive = 0;
+        if (this.isSleeping) {
+          this.pointer.active = 0;
+          return;
+        }
         this.markDirty(24);
-        this.ensureLoop();
+        if (!this.isVideoSyncLocked()) this.ensureLoop();
       };
       this.onPlayerInteract = (e) => {
         updatePointerPos(e);
+        if (this.isSleeping) this.wakeFromSleep();
         this.markDirty(14);
         this.ensureLoop();
       };
@@ -489,6 +616,12 @@
       this.onPillPointerDown = (e) => {
         if (!currentSettings.enabled || e.button !== 0) return;
         const target = e.target;
+        if (target && typeof target.closest === 'function' && target.closest('.caption-window')) {
+          this.captionPointerDragging = true;
+          this.markDirty(24);
+          this.ensureLoop();
+          return;
+        }
         const inPlayer = Boolean(target && this.playerEl.contains(target));
         const inContext = Boolean(
           !inPlayer &&
@@ -504,14 +637,16 @@
         const isSlider = Boolean(
           target &&
           typeof target.closest === 'function' &&
-          target.closest('.ytp-volume-panel, .ytp-volume-slider, .ytp-menuitem-range, [role="slider"]')
+          target.closest('.ytp-volume-panel, .ytp-volume-slider, .ytp-menuitem-range, [role="slider"], .yt-lg-sub-size-box')
         );
         const sp = this.getOrCreateSpring(pillEl);
         sp.pressed = true;
         sp.popIn = false;
         sp.unlock = false;
+        sp.detached = false;
         sp.delay = 0;
         sp.canDrag = !isSlider;
+        sp.layoutDraggable = !isSlider && Boolean(currentSettings.layoutEdit) && this.isLayoutDraggablePill(pillEl);
         sp.startX = e.clientX;
         sp.startY = e.clientY;
         sp.glowX = e.clientX;
@@ -535,6 +670,29 @@
       };
       this.onPillPointerMove = (e) => {
         if (!currentSettings.enabled) return;
+        if (this.detachedDrag) {
+          updatePointerPos(e);
+          const drag = this.detachedDrag;
+          const sp = this.pillSprings.get(drag.pillEl);
+          if (sp) {
+            const moveDx = e.clientX - drag.lastPointerX;
+            const moveDy = e.clientY - drag.lastPointerY;
+            drag.lastPointerX = e.clientX;
+            drag.lastPointerY = e.clientY;
+            drag.pointerX = e.clientX;
+            drag.pointerY = e.clientY;
+            sp.targetGlowX = e.clientX;
+            sp.targetGlowY = e.clientY;
+            // Responsive 3D inertia tilt as the detached pill glides through the air
+            sp.targetRy = 14 * Math.tanh(moveDx / 16);
+            sp.targetRx = 14 * Math.tanh(-moveDy / 16);
+            sp.targetRz = 7.5 * Math.tanh(moveDx / 18);
+          }
+          this.updateDetachedReflow();
+          this.markDirty(18);
+          this.ensureLoop();
+          return;
+        }
         if (!this.pressedPillEl) {
           // Keep cursor-reactive Fresnel active when hovering body-mounted right-click context menu
           if (this.activeContextEl && this.activeContextEl.isConnected && e.target && this.activeContextEl.contains(e.target)) {
@@ -555,18 +713,29 @@
         sp.targetGlowX = e.clientX;
         sp.targetGlowY = e.clientY;
 
-        // Smooth Apple-style rubber-band resistance (tanh never hits a harsh stop)
-        const maxShiftX = 18;
-        const maxShiftY = 15;
-        sp.targetTx = maxShiftX * Math.tanh(dx / (maxShiftX * 1.65));
-        sp.targetTy = maxShiftY * Math.tanh(dy / (maxShiftY * 1.65));
+        // Pull-to-detach threshold when "Sắp xếp bố cục" (Layout Edit) is enabled:
+        // Requires a deliberate 400px pull far from the button so light/medium tugs never detach accidentally!
+        if (currentSettings.layoutEdit && sp.layoutDraggable) {
+          const detachThreshold = 400;
+          if (dist > detachThreshold) {
+            this.beginDetachedDrag(this.pressedPillEl, sp, e);
+            return;
+          }
+        }
+
+        // Smooth Apple-style rubber-band resistance (pulls visibly taut all the way up to 400px!)
+        const isLayoutTug = Boolean(currentSettings.layoutEdit && sp.layoutDraggable);
+        const maxShiftX = isLayoutTug ? 56 : 18;
+        const maxShiftY = isLayoutTug ? 48 : 15;
+        sp.targetTx = maxShiftX * Math.tanh(dx / (isLayoutTug ? 260 : maxShiftX * 1.65));
+        sp.targetTy = maxShiftY * Math.tanh(dy / (isLayoutTug ? 260 : maxShiftY * 1.65));
 
         // Volume-preserving anisotropic liquid stretch along the drag axis
-        const pullX = Math.tanh(Math.abs(dx) / 52);
-        const pullY = Math.tanh(Math.abs(dy) / 52);
-        const pullTotal = Math.tanh(dist / 58);
-        sp.targetSx = 0.19 * pullX - 0.085 * pullY;
-        sp.targetSy = 0.19 * pullY - 0.085 * pullX;
+        const pullX = Math.tanh(Math.abs(dx) / (isLayoutTug ? 250 : 52));
+        const pullY = Math.tanh(Math.abs(dy) / (isLayoutTug ? 250 : 52));
+        const pullTotal = Math.tanh(dist / (isLayoutTug ? 270 : 58));
+        sp.targetSx = (0.19 * pullX - 0.085 * pullY) * (isLayoutTug ? 1.32 : 1.0);
+        sp.targetSy = (0.19 * pullY - 0.085 * pullX) * (isLayoutTug ? 1.32 : 1.0);
         // Gently lifts out of pressed state into glossy stretched droplet as you tug it
         sp.target = 0.945 + 0.085 * pullTotal;
         sp.targetPulse = 0.86 + 0.14 * pullTotal;
@@ -581,6 +750,15 @@
         this.ensureLoop();
       };
       this.onPillPointerUp = (e) => {
+        if (this.captionPointerDragging) {
+          this.captionPointerDragging = false;
+          this.markDirty(24);
+          this.ensureLoop();
+        }
+        if (this.detachedDrag) {
+          this.finishDetachedDrag(e);
+          return;
+        }
         if (!this.pressedPillEl) return;
         const sp = this.pillSprings.get(this.pressedPillEl);
         if (sp) {
@@ -599,7 +777,7 @@
           sp.targetRy = 0;
           sp.targetRz = 0;
           sp.targetPulse = 0;
-          if (e.type === 'pointerup') {
+          if (e && e.type === 'pointerup') {
             sp.targetGlowX = e.clientX;
             sp.targetGlowY = e.clientY;
             if (wasDragged) {
@@ -624,7 +802,7 @@
         }
       };
       this.onPillDragStart = (e) => {
-        if (this.pressedPillEl) {
+        if (this.pressedPillEl || this.detachedDrag) {
           e.preventDefault();
         }
       };
@@ -634,6 +812,7 @@
       window.addEventListener('pointermove', this.onPillPointerMove, { passive: true });
       window.addEventListener('pointerup', this.onPillPointerUp, { passive: true });
       window.addEventListener('pointercancel', this.onPillPointerUp, { passive: true });
+      window.addEventListener('blur', this.onPillPointerUp, { passive: true });
 
       // When center Play/Pause + Seek mode is active, disable clicking anywhere on the bare
       // video surface so only the center Liquid Glass buttons trigger Play/Pause/Seek.
@@ -671,7 +850,17 @@
           return;
         }
 
-        // Allow clicking the video background to dismiss an already-open Settings menu or context menu
+        // Allow clicking the video background to dismiss an already-open Settings menu, context menu, or Danmaku input
+        const activeEl = document.activeElement;
+        if (activeEl && activeEl.classList && activeEl.classList.contains('ytdm-input')) {
+          activeEl.blur();
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          this.markDirty(12);
+          this.ensureLoop();
+          return;
+        }
         const gearBtn = this.chromeControls && this.chromeControls.querySelector('.ytp-settings-button');
         if (gearBtn && gearBtn.getAttribute('aria-expanded') === 'true') return;
         const ctxMenus = document.querySelectorAll('.ytp-popup.ytp-contextmenu, .ytp-contextmenu');
@@ -689,8 +878,89 @@
       this.playerEl.addEventListener('click', this.onVideoSurfaceBlock, true);
       this.playerEl.addEventListener('dblclick', this.onVideoSurfaceBlock, true);
 
+      // Keep the Quality submenu open when picking a resolution instead of jumping back to Main Settings & closing!
+      this.onQualityItemClick = (e) => {
+        if (this.disposed || !currentSettings.enabled || !currentSettings.targets.settingsPopup) return;
+        if (e.button !== 0) return;
+        const target = e.target;
+        if (!target || typeof target.closest !== 'function') return;
+        const item = target.closest('.ytp-settings-menu .ytp-menuitem[role="menuitemradio"]');
+        if (!item || !this.playerEl.contains(item)) return;
+        if (item.getAttribute('aria-disabled') === 'true') return;
+        const panel = item.closest('.ytp-panel');
+        if (!panel) return;
+
+        const radios = Array.from(panel.querySelectorAll('.ytp-menuitem[role="menuitemradio"]'));
+        if (radios.length < 2) return;
+        let resCount = 0;
+        for (let i = 0; i < radios.length; i++) {
+          const lbl = radios[i].querySelector('.ytp-menuitem-label');
+          const txt = ((lbl ? lbl.textContent : radios[i].textContent) || '').trim();
+          if (/^\s*(144|240|360|480|720|1080|1440|2160|4320)p/i.test(txt)) {
+            resCount += 1;
+          }
+        }
+        if (resCount < 2 && !panel.classList.contains('ytp-quality-menu')) return;
+
+        const idx = radios.indexOf(item);
+        const labelEl = item.querySelector('.ytp-menuitem-label');
+        const label = ((labelEl ? labelEl.textContent : item.textContent) || '').replace(/\s+/g, ' ').trim();
+        if (!label) return;
+
+        this.playerEl.dataset.ytLgQReq = JSON.stringify({
+          label,
+          index: idx,
+          total: radios.length
+        });
+        delete this.playerEl.dataset.ytLgQRes;
+        this.playerEl.dispatchEvent(new Event('yt-lg-set-quality', { bubbles: true }));
+        const rawRes = this.playerEl.dataset.ytLgQRes;
+        delete this.playerEl.dataset.ytLgQReq;
+        delete this.playerEl.dataset.ytLgQRes;
+
+        let res = null;
+        if (rawRes) {
+          try { res = JSON.parse(rawRes); } catch (_err) { res = null; }
+        }
+        if (!res || !res.handled) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+
+        // Immediately reflect active checkmark on the selected resolution while keeping the Quality panel open
+        for (let i = 0; i < radios.length; i++) {
+          radios[i].setAttribute('aria-checked', radios[i] === item ? 'true' : 'false');
+        }
+
+        // Sync the Quality preview text inside the Main Settings panel so returning via '<' shows the new choice
+        const settingsMenu = panel.closest('.ytp-settings-menu');
+        if (settingsMenu) {
+          const otherPanels = settingsMenu.querySelectorAll('.ytp-panel');
+          for (const op of otherPanels) {
+            if (op === panel) continue;
+            const rows = op.querySelectorAll('.ytp-menuitem:not([role="menuitemradio"])');
+            for (const row of rows) {
+              const contentEl = row.querySelector('.ytp-menuitem-content');
+              if (!contentEl) continue;
+              const curTxt = (contentEl.textContent || '').trim();
+              if (/\b(144|240|360|480|720|1080|1440|2160|4320)p/i.test(curTxt)) {
+                const span = contentEl.querySelector('span') || contentEl;
+                span.textContent = label;
+                break;
+              }
+            }
+          }
+        }
+
+        this.markDirty(24);
+        this.ensureLoop();
+      };
+      this.playerEl.addEventListener('click', this.onQualityItemClick, true);
+
       // Wake popup layer immediately on right-click or dynamically inserted/toggled popups
       this.onContextMenuOpen = () => {
+        this.wakeFromSleep();
         this.markDirty(36);
         queueMicrotask(() => {
           if (!this.disposed && currentSettings.enabled) this.renderFrame(true);
@@ -699,8 +969,57 @@
       };
       this.playerEl.addEventListener('contextmenu', this.onContextMenuOpen, { passive: true });
 
+      // Combo synergy with YouTube Danmaku: luminous liquid shockwave sweeps across bar & pushes EVERY individual icon outward!
+      this.onDanmakuLaunch = (e) => {
+        if (this.disposed || !currentSettings.enabled) return;
+        this.wakeFromSleep();
+        const d = (e && e.detail) || {};
+        const pRect = this.playerEl.getBoundingClientRect();
+        const originX = Number.isFinite(d.x) ? d.x : (pRect.left + pRect.width * 0.55);
+        const originY = Number.isFinite(d.y) ? d.y : (pRect.bottom - 28);
+        const maxRadius = Math.max(540, pRect.width * 0.85);
+        const hitPills = new Set();
+        const hitIcons = new Set();
+        const icons = this.collectShockwaveIcons();
+        this.danmakuRipple = {
+          x: originX,
+          y: originY,
+          startMs: performance.now(),
+          duration: 1550,
+          maxRadius,
+          hitPills,
+          hitIcons,
+          icons,
+          tint: d.virtual ? [0.68, 0.92, 1.0] : [0.92, 0.97, 1.0]
+        };
+        // Immediate sympathetic spring kick on the composer's right-controls pill
+        const rc = this.chromeControls && this.chromeControls.querySelector('.ytp-right-controls');
+        if (rc) {
+          hitPills.add(rc);
+          const sp = this.getOrCreateSpring(rc);
+          if (!sp.pressed) {
+            sp.vel = Math.max(sp.vel, 1.45);
+            sp.vty -= 34;
+            sp.vsx += 0.55;
+          }
+        }
+        this.markDirty(105);
+        this.ensureLoop();
+      };
+      this.playerEl.addEventListener('yt-danmaku-launch', this.onDanmakuLaunch, { passive: true });
+
       this.popupChildObserver = new MutationObserver(() => {
         this.ensureSettingsObserver();
+        this.ensureCaptionObserver();
+        if (this.isSleeping) {
+          const capContainer = currentSettings.targets.subtitles && this.playerEl.querySelector('.ytp-caption-window-container');
+          const hasCapText = Boolean(capContainer && capContainer.querySelector('.ytp-caption-segment'));
+          const openPop = this.getOpenPopups();
+          if (!hasCapText && !openPop.settingsEl && !openPop.contextEl) {
+            return;
+          }
+          this.wakeFromSleep();
+        }
         this.markDirty(12);
         this.ensureLoop();
       });
@@ -709,27 +1028,144 @@
         childList: true
       });
       this.ensureSettingsObserver();
+      this.ensureCaptionObserver();
 
-      // Fullscreen & window resize
-      this.onWindowResize = () => {
-        this.markDirty(10);
+      // Fullscreen, Theater/Default mode toggle, & window resize
+      this.schedulePlayerSizeResync = (forceOnce = false) => {
+        for (const tid of this.fsResyncTimers) window.clearTimeout(tid);
+        this.fsResyncTimers = [];
+        let forcedDone = !forceOnce;
+        const checkAndResync = (allowForce) => {
+          if (this.disposed || !this.playerEl || !this.playerEl.isConnected) return;
+          const pr = this.playerEl.getBoundingClientRect();
+          const br = this.chromeBottom ? this.chromeBottom.getBoundingClientRect() : null;
+          // Compare #movie_player against its true outer watch-flexy host (#full-bleed-container / #primary-inner / #player)
+          const flexy = document.querySelector('ytd-watch-flexy');
+          const isTheater = Boolean(flexy && flexy.hasAttribute('theater'));
+          const isFs = Boolean(
+            document.fullscreenElement ||
+            this.playerEl.classList.contains('ytp-fullscreen') ||
+            (flexy && flexy.hasAttribute('fullscreen'))
+          );
+          const outerEl = isFs
+            ? null
+            : (isTheater
+              ? (document.querySelector('ytd-watch-flexy #full-bleed-container') || this.playerEl.closest('#player-full-bleed-container'))
+              : (document.querySelector('ytd-watch-flexy #primary-inner') || this.playerEl.closest('#player')));
+          const outerW = isFs
+            ? window.innerWidth
+            : (outerEl ? outerEl.getBoundingClientRect().width : 0);
+
+          const barMismatch = Boolean(pr.width > 300 && br && br.width > 80 && (pr.width - br.width) > 48);
+          const hostMismatch = Boolean(outerW > 360 && pr.width > 120 && (outerW - pr.width) > 48);
+          const shouldForce = Boolean(allowForce && !forcedDone);
+          if (barMismatch || hostMismatch || shouldForce) {
+            if (shouldForce) forcedDone = true;
+            this.playerEl.dispatchEvent(new Event('yt-lg-resync-size', { bubbles: true }));
+            this.lastGeometrySig = '';
+            this.lastPopupGeometrySig = '';
+            this.lastCanvasBoxSig = '';
+            this.wakeFromSleep();
+            this.markDirty(30);
+            this.ensureLoop();
+          }
+        };
+        const delays = [40, 140, 300, 560, 900];
+        for (let i = 0; i < delays.length; i++) {
+          const allowForce = i === 1;
+          this.fsResyncTimers.push(window.setTimeout(() => checkAndResync(allowForce), delays[i]));
+        }
+      };
+
+      this.onWindowResize = (ev) => {
+        this.layoutDirty = true;
+        this.lastGeometrySig = '';
+        this.lastPopupGeometrySig = '';
+        this.lastCanvasBoxSig = '';
+        if (ev && ev.type === 'fullscreenchange') {
+          this.schedulePlayerSizeResync(true);
+        }
+        if (document.hidden) {
+          this.enterSleep();
+          return;
+        }
+        if (this.isSleeping && (!ev || ev.type !== 'fullscreenchange')) {
+          return;
+        }
+        if (ev && ev.type === 'fullscreenchange') {
+          this.wakeFromSleep();
+        }
+        this.markDirty(36);
         this.ensureLoop();
       };
+      this.onWindowScroll = () => {
+        this.layoutDirty = true;
+        if (!this.isSleeping) {
+          this.markDirty(4);
+          if (!this.isVideoSyncLocked()) this.ensureLoop();
+        }
+      };
       window.addEventListener('resize', this.onWindowResize, { passive: true });
+      window.addEventListener('scroll', this.onWindowScroll, { passive: true });
       document.addEventListener('fullscreenchange', this.onWindowResize, { passive: true });
       document.addEventListener('visibilitychange', this.onWindowResize, { passive: true });
+
+      this.ensureFlexyObserver = () => {
+        const watchFlexy = document.querySelector('ytd-watch-flexy');
+        if (!watchFlexy || this.observedFlexyEl === watchFlexy) return;
+        if (this.flexyObserver) this.flexyObserver.disconnect();
+        this.observedFlexyEl = watchFlexy;
+        this.flexyObserver = new MutationObserver(() => {
+          this.schedulePlayerSizeResync(true);
+          this.onWindowResize();
+        });
+        this.flexyObserver.observe(watchFlexy, {
+          attributes: true,
+          attributeFilter: ['theater', 'fullscreen', 'is-two-columns_']
+        });
+      };
+      this.ensureFlexyObserver();
 
       this.syncEnabledState();
     }
 
     syncEnabledState() {
       if (this.disposed) return;
+      this.layoutDirty = true;
+      this.cachedSnapshot = null;
       if (currentSettings.enabled) {
         this.playerEl.classList.add('yt-lg-active');
         this.playerEl.classList.toggle('yt-lg-popup-glass', Boolean(currentSettings.targets.settingsPopup));
+        this.playerEl.classList.toggle('yt-lg-caption-glass', Boolean(currentSettings.targets.subtitles));
+        this.playerEl.classList.toggle('yt-lg-pinned', Boolean(currentSettings.pinControlBar));
+        this.playerEl.classList.toggle('yt-lg-layout-edit', Boolean(currentSettings.layoutEdit));
+        if (!currentSettings.layoutEdit && this.detachedDrag) {
+          this.cancelDetachedDrag();
+        }
+        this.playerEl.classList.toggle(
+          'yt-lg-split-right',
+          Boolean(currentSettings.targets.rightControls && currentSettings.rightControlsMode === 'split')
+        );
+        this.syncSplitSettingsButton();
+        this.applyCustomLayout(true);
+        if (this.ensureFlexyObserver) this.ensureFlexyObserver();
+        const prevHidden = this.lastAutohide;
+        const effectiveHide = this.playerEl.classList.contains('ytp-autohide') && !this.isBottomPinned();
+        this.lastAutohide = effectiveHide;
+        if (!effectiveHide) {
+          this.wakeFromSleep();
+          if (this.controlsExit) this.interruptControlsExit();
+          this.wasControlsHidden = false;
+        } else if (!prevHidden && !this.controlsExit && !this.isMiniplayerActive()) {
+          this.wakeFromSleep();
+          this.beginControlsExit();
+          this.renderFrame(true);
+        }
         this.playerEl.style.setProperty('--yt-lg-ui-opacity', String(currentSettings.iconOpacity));
         this.playerEl.style.setProperty('--yt-lg-ui-blend', currentSettings.blendMode);
-        if (this.canvas) this.canvas.style.display = 'block';
+        this.playerEl.style.setProperty('--yt-lg-sub-scale', String(currentSettings.subtitleScale || 1));
+        if (this.canvas && !this.isSleeping) this.canvas.style.display = 'block';
+        this.ensurePinButton();
 
         const isMini = this.isMiniplayerActive();
         this.playerEl.classList.toggle('yt-lg-miniplayer', isMini);
@@ -746,16 +1182,41 @@
         if (!currentSettings.targets.settingsPopup) {
           this.destroyPopupOverlay();
         }
+        if (!currentSettings.targets.subtitles) {
+          this.clearCaptionStates();
+          this.removeSubtitleSizeControl();
+          this.playerEl.classList.remove('yt-lg-has-captions');
+        }
 
         this.markDirty(12);
         this.ensureLoop();
       } else {
-        this.playerEl.classList.remove('yt-lg-active', 'yt-lg-popup-glass', 'yt-lg-miniplayer', 'yt-lg-center-mode', 'yt-lg-center-hidden');
+        this.cancelDetachedDrag();
+        this.removeDockIndicator();
+        this.removeLayoutEditMenuItem();
+        this.restoreNativeLayout(false);
+        this.playerEl.classList.remove('yt-lg-active', 'yt-lg-popup-glass', 'yt-lg-caption-glass', 'yt-lg-pinned', 'yt-lg-layout-edit', 'yt-lg-is-reordering', 'yt-lg-center-dragging', 'yt-lg-split-right', 'yt-lg-miniplayer', 'yt-lg-center-mode', 'yt-lg-center-hidden', 'yt-lg-has-captions', 'yt-lg-controls-exiting', 'yt-lg-controls-entering');
+        this.syncSplitSettingsButton(true);
         this.playerEl.style.removeProperty('--yt-lg-ui-opacity');
         this.playerEl.style.removeProperty('--yt-lg-ui-blend');
+        this.playerEl.style.removeProperty('--yt-lg-sub-scale');
+        this.playerEl.style.removeProperty('--yt-lg-exit-opacity');
+        this.playerEl.style.removeProperty('--yt-lg-controls-shift-y');
+        this.lastControlsShiftY = 0;
+        this.resetPinnedWatermark();
+        this.controlsExit = null;
+        this.controlsDirPending = null;
+        this.controlsVis = 1.0;
+        this.clearCaptionStates();
+        this.removeSubtitleSizeControl();
         this.destroyCenterOverlay();
         this.destroyPopupOverlay();
+        this.destroyPinButton();
+      this.syncSplitSettingsButton(true);
+      this.resetPinnedWatermark();
         this.clearTags();
+        this.isSleeping = false;
+        this.stopVideoFrameLoop();
         if (this.renderer) this.renderer.clear();
         if (this.canvas) this.canvas.style.display = 'none';
         this.stopLoop();
@@ -780,7 +1241,7 @@
       try {
         this.popupRenderer = createLiquidGlassRenderer(this.popupCanvas);
       } catch (err) {
-        console.warn('[YouTube Liquid Glass] Popup WebGL init failed:', err);
+        console.warn('[KiraGlass] Popup WebGL init failed:', err);
         this.popupCanvas.remove();
         this.popupCanvas = null;
         this.popupRenderer = null;
@@ -820,7 +1281,7 @@
       try {
         this.contextRenderer = createLiquidGlassRenderer(this.contextCanvas);
       } catch (err) {
-        console.warn('[YouTube Liquid Glass] Context menu WebGL init failed:', err);
+        console.warn('[KiraGlass] Context menu WebGL init failed:', err);
         this.contextCanvas.remove();
         this.contextCanvas = null;
         this.contextRenderer = null;
@@ -875,9 +1336,11 @@
       this.settingsObservedNode = sCand;
       this.settingsObserver = new MutationObserver(() => {
         if (this.disposed || !currentSettings.enabled) return;
+        if (this.isSleeping && sCand.style.display === 'none' && !this.wasSettingsOpen) return;
         this.markDirty(16);
         // Catch Frame-0 when YouTube removes display:none BEFORE first paint (zero fade-then-jump glitch!)
         if (!this.wasSettingsOpen && sCand.style.display !== 'none') {
+          this.wakeFromSleep();
           this.renderFrame(true);
         } else if (this.wasSettingsOpen && sCand.style.display === 'none' && !this.closingSettings) {
           // Catch Frame-0 when YouTube closes Settings so it dives smoothly back down instead of vanishing!
@@ -890,6 +1353,739 @@
         attributes: true,
         attributeFilter: ['style', 'class']
       });
+    }
+
+    removeSubtitleSizeControl() {
+      this.subPanelActive = false;
+      this.subPanelExpandedH = 0;
+      if (!this.playerEl) return;
+      const existing = this.playerEl.querySelectorAll('.yt-lg-sub-size-box');
+      for (const el of existing) el.remove();
+    }
+
+    ensureSubtitleSizeControl(settingsEl) {
+      if (!settingsEl || !settingsEl.isConnected) {
+        this.subPanelActive = false;
+        this.subPanelExpandedH = 0;
+        return;
+      }
+      if (!currentSettings.enabled || !currentSettings.targets.subtitles) {
+        this.removeSubtitleSizeControl();
+        return;
+      }
+
+      // Find the currently ACTIVE visible panel inside .ytp-settings-menu (YouTube nests .ytp-panel inside wrapper containers!)
+      const mr = settingsEl.getBoundingClientRect();
+      const panels = settingsEl.querySelectorAll('.ytp-panel');
+      let activePanel = null;
+      let activeOverlap = 0;
+      for (const p of panels) {
+        if (p.style.display === 'none') continue;
+        const cs = window.getComputedStyle(p);
+        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        const pr = p.getBoundingClientRect();
+        if (pr.width < 30 || pr.height < 30) continue;
+        const ovL = Math.max(mr.left, pr.left);
+        const ovR = Math.min(mr.right, pr.right);
+        const overlap = Math.max(0, ovR - ovL);
+        if (overlap > activeOverlap) {
+          activeOverlap = overlap;
+          activePanel = p;
+        }
+      }
+
+      const optBtn = activePanel ? activePanel.querySelector('.ytp-panel-header .ytp-panel-options') : null;
+      const subPanel = (optBtn && activeOverlap >= Math.max(40, mr.width * 0.45)) ? activePanel : null;
+      const subMenu = subPanel ? subPanel.querySelector('.ytp-panel-menu') : null;
+
+      if (!subPanel || !subMenu) {
+        if (this.subPanelActive) {
+          this.subPanelActive = false;
+          this.subPanelExpandedH = 0;
+        }
+        return;
+      }
+
+      const justEntered = !this.subPanelActive;
+      this.subPanelActive = true;
+
+      let box = subMenu.querySelector(':scope > .yt-lg-sub-size-box');
+      if (!box) {
+        box = document.createElement('div');
+        box.className = 'yt-lg-sub-size-box';
+
+        const divider = document.createElement('div');
+        divider.className = 'yt-lg-sub-divider';
+
+        const head = document.createElement('div');
+        head.className = 'yt-lg-sub-size-head';
+
+        const label = document.createElement('span');
+        label.className = 'yt-lg-sub-size-label';
+
+        const valEl = document.createElement('span');
+        valEl.className = 'yt-lg-sub-size-val';
+
+        head.append(label, valEl);
+
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.className = 'yt-lg-sub-size-slider';
+        slider.min = '0.6';
+        slider.max = '1.8';
+        slider.step = '0.05';
+
+        const stopEv = (e) => e.stopPropagation();
+        for (const ev of ['click', 'mousedown', 'pointerdown', 'dblclick', 'keydown']) {
+          box.addEventListener(ev, stopEv);
+        }
+
+        const applyScale = (nextScale, persistNow = false) => {
+          const clamped = Math.max(0.6, Math.min(1.8, Math.round(nextScale * 20) / 20));
+          currentSettings = mergeSettings({ ...currentSettings, subtitleScale: clamped });
+          valEl.textContent = `${Math.round(clamped * 100)}%`;
+          const pct = ((clamped - 0.6) / 1.2) * 100;
+          slider.style.background = `linear-gradient(to right, rgba(255,255,255,0.92) ${pct.toFixed(1)}%, rgba(255,255,255,0.24) ${pct.toFixed(1)}%)`;
+
+          for (const ctrl of controllers.values()) {
+            if (ctrl.playerEl) {
+              ctrl.playerEl.style.setProperty('--yt-lg-sub-scale', String(clamped));
+            }
+            ctrl.markDirty(24);
+            ctrl.ensureLoop();
+          }
+
+          if (this.subSizeSaveTimer) window.clearTimeout(this.subSizeSaveTimer);
+          const doSave = () => {
+            this.subSizeSaveTimer = 0;
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
+              try {
+                chrome.storage.sync.set({ [STORAGE_KEY]: currentSettings });
+              } catch (_err) { /* ignore */ }
+            }
+          };
+          if (persistNow) doSave();
+          else this.subSizeSaveTimer = window.setTimeout(doSave, 180);
+        };
+
+        slider.addEventListener('input', () => applyScale(Number(slider.value), false));
+        slider.addEventListener('change', () => applyScale(Number(slider.value), true));
+        head.addEventListener('dblclick', () => {
+          slider.value = '1';
+          applyScale(1.0, true);
+        });
+
+        box.append(divider, head, slider);
+        subMenu.appendChild(box);
+      } else if (subMenu.lastElementChild !== box) {
+        subMenu.appendChild(box);
+      }
+
+      // Sync localized label & current value
+      const curScale = currentSettings.subtitleScale || 1.0;
+      const lblEl = box.querySelector('.yt-lg-sub-size-label');
+      const valEl = box.querySelector('.yt-lg-sub-size-val');
+      const slider = box.querySelector('.yt-lg-sub-size-slider');
+      const lblText = i18nT('subSizeLabel');
+      if (lblEl && lblEl.textContent !== lblText) lblEl.textContent = lblText;
+      if (valEl) valEl.textContent = `${Math.round(curScale * 100)}%`;
+      if (slider && document.activeElement !== slider) {
+        slider.value = String(curScale);
+        const pct = ((curScale - 0.6) / 1.2) * 100;
+        slider.style.background = `linear-gradient(to right, rgba(255,255,255,0.92) ${pct.toFixed(1)}%, rgba(255,255,255,0.24) ${pct.toFixed(1)}%)`;
+      }
+
+      if (justEntered && this.popupMorph && this.popupMorph.initialized) {
+        this.popupMorph.vty -= 42;
+        this.popupMorph.vsy += 0.34;
+        this.popupMorph.vsx -= 0.14;
+        this.popupMorph.vrx -= 28;
+        this.markDirty(24);
+      }
+    }
+
+    measureTruePanelHeight(panel) {
+      if (!panel) return 0;
+      let total = 0;
+      for (const ch of panel.children) {
+        const cs = window.getComputedStyle(ch);
+        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        const mt = Number.parseFloat(cs.marginTop) || 0;
+        const mb = Number.parseFloat(cs.marginBottom) || 0;
+        if (ch.classList.contains('ytp-panel-header')) {
+          total += ch.offsetHeight + mt + mb;
+          continue;
+        }
+        // Scrollable long list (e.g. Subtitles / Quality with many options): scrollHeight is exact!
+        if (ch.scrollHeight > ch.clientHeight + 3) {
+          total += ch.scrollHeight + mt + mb;
+          continue;
+        }
+        // Otherwise measure the TRUE vertical bounding span of visible children inside `ch`
+        // (immune to height: 100% stretch on .ytp-panel-menu AND handles horizontal preset rows like Playback Speed!)
+        const pt = Number.parseFloat(cs.paddingTop) || 0;
+        const pb = Number.parseFloat(cs.paddingBottom) || 0;
+        let minTop = Infinity;
+        let maxBot = -Infinity;
+        for (const item of ch.children) {
+          const ics = window.getComputedStyle(item);
+          if (ics.display === 'none' || ics.visibility === 'hidden') continue;
+          const ir = item.getBoundingClientRect();
+          if (ir.height < 1) continue;
+          const imt = Number.parseFloat(ics.marginTop) || 0;
+          const imb = Number.parseFloat(ics.marginBottom) || 0;
+          if (ir.top - imt < minTop) minTop = ir.top - imt;
+          if (ir.bottom + imb > maxBot) maxBot = ir.bottom + imb;
+        }
+        if (Number.isFinite(minTop) && maxBot > minTop) {
+          total += (maxBot - minTop) + pt + pb + mt + mb;
+        } else {
+          total += ch.offsetHeight + mt + mb;
+        }
+      }
+      return total;
+    }
+
+    fitActiveSettingsPanelHeight(settingsEl, activePanel) {
+      if (!settingsEl || !activePanel) return;
+      const trueH = this.measureTruePanelHeight(activePanel);
+      if (trueH < 60) return;
+      const playerH = this.playerEl ? this.playerEl.clientHeight : 600;
+      const maxH = Math.max(160, playerH - 96);
+      const wantH = Math.ceil(Math.min(maxH, trueH + 2));
+      const curMenuH = parseFloat(settingsEl.style.height) || settingsEl.offsetHeight;
+      const curPanelH = parseFloat(activePanel.style.height) || activePanel.offsetHeight;
+      if (Math.abs(curMenuH - wantH) > 3 || Math.abs(curPanelH - wantH) > 3) {
+        settingsEl.style.height = `${wantH}px`;
+        activePanel.style.height = `${wantH}px`;
+        const pMenu = activePanel.querySelector(':scope > .ytp-panel-menu');
+        if (pMenu && pMenu.style.height) {
+          pMenu.style.height = '';
+        }
+        this.markDirty(24);
+      }
+    }
+
+    removeLayoutEditMenuItem() {
+      this.mainPanelLayoutActive = false;
+      this.mainPanelExpandedH = 0;
+      if (!this.playerEl) return;
+      const existing = this.playerEl.querySelectorAll('.yt-lg-layout-menuitem');
+      for (const el of existing) el.remove();
+    }
+
+    /* Inject native-styled "Sắp xếp bố cục" toggle right into YouTube's Main Settings panel
+       AND keep settingsEl fitted tightly to EVERY active panel (Main, Speed, Quality, Sleep Timer, Subtitles, etc.) */
+    ensureLayoutEditMenuItem(settingsEl) {
+      if (!settingsEl || !settingsEl.isConnected || !currentSettings.enabled) {
+        this.mainPanelLayoutActive = false;
+        this.mainPanelExpandedH = 0;
+        return;
+      }
+
+      const mr = settingsEl.getBoundingClientRect();
+      const panels = settingsEl.querySelectorAll('.ytp-panel');
+      let activePanel = null;
+      let activeOverlap = 0;
+      for (const p of panels) {
+        if (p.style.display === 'none') continue;
+        const cs = window.getComputedStyle(p);
+        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        const pr = p.getBoundingClientRect();
+        if (pr.width < 30 || pr.height < 30) continue;
+        const ovL = Math.max(mr.left, pr.left);
+        const ovR = Math.min(mr.right, pr.right);
+        const overlap = Math.max(0, ovR - ovL);
+        if (overlap > activeOverlap) {
+          activeOverlap = overlap;
+          activePanel = p;
+        }
+      }
+
+      const panelSettled = Boolean(activePanel && activeOverlap >= Math.max(40, mr.width * 0.45));
+      const hasHeader = Boolean(activePanel && activePanel.querySelector('.ytp-panel-header'));
+      const mainMenu = (panelSettled && !hasHeader)
+        ? activePanel.querySelector('.ytp-panel-menu')
+        : null;
+      const isMainPanel = Boolean(mainMenu && mainMenu.querySelector('.ytp-menuitem'));
+
+      if (!isMainPanel) {
+        this.mainPanelLayoutActive = false;
+        if (panelSettled) {
+          this.fitActiveSettingsPanelHeight(settingsEl, activePanel);
+        }
+        return;
+      }
+
+      this.mainPanelLayoutActive = true;
+
+      let row = mainMenu.querySelector(':scope > .yt-lg-layout-menuitem');
+      if (!row) {
+        row = document.createElement('div');
+        row.className = 'ytp-menuitem yt-lg-layout-menuitem';
+        row.setAttribute('role', 'menuitemcheckbox');
+        row.tabIndex = 0;
+
+        const iconDiv = document.createElement('div');
+        iconDiv.className = 'ytp-menuitem-icon';
+        iconDiv.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<rect x="3.5" y="4" width="7" height="7" rx="1.8"/>' +
+          '<rect x="13.5" y="4" width="7" height="7" rx="1.8"/>' +
+          '<rect x="3.5" y="13.5" width="7" height="6.5" rx="1.8"/>' +
+          '<rect x="13.5" y="13.5" width="7" height="6.5" rx="1.8" stroke-dasharray="2.4 2"/>' +
+          '</svg>';
+
+        const labelDiv = document.createElement('div');
+        labelDiv.className = 'ytp-menuitem-label';
+
+        const contentDiv = document.createElement('div');
+        contentDiv.className = 'ytp-menuitem-content';
+
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.className = 'yt-lg-layout-reset-mini';
+        resetBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>' +
+          '<polyline points="3 3 3 8 8 8"/>' +
+          '</svg>';
+        resetBtn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          persistSettingsPatch({ customLayout: { leftOrder: [], rightOrder: [] } });
+        });
+        resetBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+        const toggleDiv = document.createElement('div');
+        toggleDiv.className = 'ytp-menuitem-toggle-checkbox';
+
+        contentDiv.append(resetBtn, toggleDiv);
+        row.append(iconDiv, labelDiv, contentDiv);
+
+        const toggleLayoutEdit = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          persistSettingsPatch({ layoutEdit: !currentSettings.layoutEdit });
+        };
+        row.addEventListener('click', toggleLayoutEdit);
+        row.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') toggleLayoutEdit(e);
+        });
+
+        mainMenu.appendChild(row);
+      } else if (mainMenu.lastElementChild !== row) {
+        mainMenu.appendChild(row);
+      }
+
+      const isOn = Boolean(currentSettings.layoutEdit);
+      row.setAttribute('aria-checked', String(isOn));
+      const lblEl = row.querySelector('.ytp-menuitem-label');
+      const lblText = i18nT('menuLayoutEdit');
+      if (lblEl && lblEl.textContent !== lblText) lblEl.textContent = lblText;
+      const resetMini = row.querySelector('.yt-lg-layout-reset-mini');
+      if (resetMini) {
+        const showReset = hasCustomLayout(currentSettings.customLayout);
+        resetMini.style.display = showReset ? '' : 'none';
+        const rTitle = i18nT('menuResetLayout');
+        if (resetMini.title !== rTitle) {
+          resetMini.title = rTitle;
+          resetMini.setAttribute('aria-label', rTitle);
+        }
+      }
+
+      this.fitActiveSettingsPanelHeight(settingsEl, activePanel);
+    }
+
+    ensureCaptionObserver() {
+      const capContainer = this.playerEl && this.playerEl.querySelector('.ytp-caption-window-container');
+      if (!capContainer || this.captionObservedNode === capContainer) return;
+      if (this.captionObserver) this.captionObserver.disconnect();
+      this.captionObservedNode = capContainer;
+      this.captionObserver = new MutationObserver(() => {
+        if (this.disposed || !currentSettings.enabled || !currentSettings.targets.subtitles) return;
+        if (this.isSleeping) {
+          if (!capContainer.querySelector('.ytp-caption-segment')) return;
+          this.wakeFromSleep();
+        }
+        this.markDirty(26);
+        this.ensureLoop();
+      });
+      this.captionObserver.observe(capContainer, {
+        childList: true,
+        subtree: true,
+        characterData: true
+      });
+    }
+
+    clearCaptionStates() {
+      for (const st of this.captionSlots) {
+        if (st.winEl && st.winEl.isConnected) {
+          st.winEl.classList.remove('yt-lg-caption-ghost');
+        }
+        if (!st.isRollup && st.textEl && st.textEl.isConnected) {
+          st.textEl.style.transform = '';
+        }
+      }
+      this.captionSlots = [];
+      this.captionStates.clear();
+    }
+
+    collectCaptionPills(isMiniplayer, dt) {
+      const now = performance.now();
+      if (
+        !currentSettings.targets.subtitles ||
+        isMiniplayer ||
+        this.playerEl.classList.contains('ad-showing') ||
+        this.playerEl.classList.contains('unstarted-mode')
+      ) {
+        if (this.captionSlots.length > 0) this.clearCaptionStates();
+        return { pills: [], active: false };
+      }
+
+      this.ensureCaptionObserver();
+      const capContainer = this.playerEl.querySelector('.ytp-caption-window-container');
+      if (!capContainer) {
+        if (this.captionSlots.length > 0) this.clearCaptionStates();
+        return { pills: [], active: false };
+      }
+
+      const windows = capContainer.querySelectorAll('.caption-window');
+      const candidates = [];
+      for (let idx = 0; idx < windows.length; idx++) {
+        const win = windows[idx];
+        win.classList.remove('yt-lg-caption-ghost');
+        if (!isElementVisible(win)) continue;
+        const textEl = win.querySelector('.captions-text');
+        if (!textEl) continue;
+        const rawText = (textEl.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!rawText) continue;
+        const cs = window.getComputedStyle(win);
+        const opacity = Number.parseFloat(cs.opacity);
+        const z = Number.parseInt(cs.zIndex, 10) || 0;
+        const isDragging = win.classList.contains('ytp-dragging') || win.getAttribute('aria-grabbed') === 'true';
+        const isRollup =
+          win.classList.contains('ytp-caption-window-rollup') ||
+          cs.overflowY === 'hidden' ||
+          cs.overflowY === 'clip' ||
+          cs.overflow === 'hidden' ||
+          cs.overflow === 'clip';
+        candidates.push({
+          win,
+          textEl,
+          rawText,
+          opacity: Number.isFinite(opacity) ? opacity : 1,
+          z,
+          isDragging,
+          isRollup,
+          idx
+        });
+      }
+
+      // Deduplicate identical-text subtitle windows caused by YouTube's drag preview clone!
+      const activeByText = new Map();
+      for (const c of candidates) {
+        if (c.opacity < 0.72) {
+          c.win.classList.add('yt-lg-caption-ghost');
+          continue;
+        }
+        const prev = activeByText.get(c.rawText);
+        if (!prev) {
+          activeByText.set(c.rawText, c);
+        } else {
+          const scoreNew = (c.isDragging ? 1000 : 0) + c.opacity * 100 + c.z * 2 + c.idx * 0.1;
+          const scorePrev = (prev.isDragging ? 1000 : 0) + prev.opacity * 100 + prev.z * 2 + prev.idx * 0.1;
+          if (scoreNew >= scorePrev) {
+            prev.win.classList.add('yt-lg-caption-ghost');
+            activeByText.set(c.rawText, c);
+          } else {
+            c.win.classList.add('yt-lg-caption-ghost');
+          }
+        }
+      }
+
+      const activeCandidates = Array.from(activeByText.values());
+      if (activeCandidates.length === 0) {
+        // Keep recent slot geometry for up to 550ms across brief silent gaps between subtitle lines so the next line morphs smoothly!
+        this.captionSlots = this.captionSlots.filter((st) => {
+          if (now - st.lastSeenMs < 550) return true;
+          if (!st.isRollup && st.textEl && st.textEl.isConnected) {
+            st.textEl.style.transform = '';
+          }
+          return false;
+        });
+        return { pills: [], active: false };
+      }
+
+      const isBigMode = this.playerEl.classList.contains('ytp-big-mode');
+      const padX = isBigMode ? 18 : 14;
+      const padY = isBigMode ? 8 : 6;
+      const maxCornerR = isBigMode ? 16 : 14;
+      const stepDt = Math.min(0.034, Math.max(0.001, dt || 0.016));
+      const containerRect = capContainer.getBoundingClientRect();
+      const playerRect = this.playerEl.getBoundingClientRect();
+      const usedSlots = new Set();
+      const pills = [];
+      let anyAnimating = false;
+
+      for (const cand of activeCandidates) {
+        const { win, textEl, rawText, isDragging, isRollup } = cand;
+
+        // NEVER overwrite YouTube's own scroll transform on auto-generated rollup captions!
+        if (!isRollup && textEl.style.transform) textEl.style.transform = '';
+
+        const winRect = win.getBoundingClientRect();
+        const clipL = isRollup ? Math.max(winRect.left, containerRect.left, playerRect.left) : playerRect.left;
+        const clipT = isRollup ? Math.max(winRect.top, containerRect.top, playerRect.top) : playerRect.top;
+        const clipR = isRollup ? Math.min(winRect.right, containerRect.right, playerRect.right) : playerRect.right;
+        const clipB = isRollup ? Math.min(winRect.bottom, containerRect.bottom, playerRect.bottom) : playerRect.bottom;
+
+        let minL = Infinity;
+        let minT = Infinity;
+        let maxR = -Infinity;
+        let maxB = -Infinity;
+        let visibleTextKey = '';
+        const segs = textEl.querySelectorAll('.ytp-caption-segment');
+        for (const seg of segs) {
+          const segTxt = (seg.textContent || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+          if (!segTxt) continue;
+          const segCs = window.getComputedStyle(seg);
+          if (segCs.display === 'none' || segCs.visibility === 'hidden' || Number.parseFloat(segCs.opacity) < 0.05) {
+            continue;
+          }
+          const lineEl = seg.closest('.caption-visual-line');
+          if (lineEl) {
+            const lineCs = window.getComputedStyle(lineEl);
+            if (lineCs.display === 'none' || lineCs.visibility === 'hidden' || Number.parseFloat(lineCs.opacity) < 0.05) {
+              continue;
+            }
+          }
+          const rects = typeof seg.getClientRects === 'function' ? seg.getClientRects() : [seg.getBoundingClientRect()];
+          let segVisible = false;
+          for (let ri = 0; ri < rects.length; ri++) {
+            const sr = rects[ri];
+            if (sr.width < 1 || sr.height < 1) continue;
+            const iL = Math.max(sr.left, clipL);
+            const iT = Math.max(sr.top, clipT);
+            const iR = Math.min(sr.right, clipR);
+            const iB = Math.min(sr.bottom, clipB);
+            if (iR - iL < 1 || iB - iT < Math.min(4, sr.height * 0.35)) continue;
+            if (iL < minL) minL = iL;
+            if (iT < minT) minT = iT;
+            if (iR > maxR) maxR = iR;
+            if (iB > maxB) maxB = iB;
+            segVisible = true;
+          }
+          if (segVisible) {
+            visibleTextKey += (visibleTextKey ? ' ' : '') + segTxt;
+          }
+        }
+        if (!Number.isFinite(minL) || maxR <= minL || maxB <= minT) {
+          const tr = isRollup ? winRect : textEl.getBoundingClientRect();
+          const iL = Math.max(tr.left, clipL);
+          const iT = Math.max(tr.top, clipT);
+          const iR = Math.min(tr.right, clipR);
+          const iB = Math.min(tr.bottom, clipB);
+          if (iR - iL < 8 || iB - iT < 8) continue;
+          minL = iL;
+          minT = iT;
+          maxR = iR;
+          maxB = iB;
+        }
+        const effectiveText = visibleTextKey || rawText;
+
+        const targetW = Math.max(24, (maxR - minL) + padX * 2);
+        const targetH = Math.max(22, (maxB - minT) + padY * 2);
+        const targetCx = (minL + maxR) * 0.5;
+        const targetCy = (minT + maxB) * 0.5;
+        const dragNow = isDragging || this.captionPointerDragging;
+
+        // Match an existing persistent slot (first by same DOM node, then by closest recent position within 550ms!)
+        let st = null;
+        for (const slot of this.captionSlots) {
+          if (!usedSlots.has(slot) && slot.winEl === win) {
+            st = slot;
+            break;
+          }
+        }
+        if (!st) {
+          let bestDist = 260;
+          for (const slot of this.captionSlots) {
+            if (usedSlots.has(slot)) continue;
+            if (now - slot.lastSeenMs > 550) continue;
+            const d = Math.hypot(slot.cx - targetCx, slot.cy - targetCy);
+            if (d < bestDist) {
+              bestDist = d;
+              st = slot;
+            }
+          }
+        }
+
+        // Auto-generated / incremental word-by-word captions use calm ease-in-out instead of elastic bounce!
+        let isAutoSmooth = isRollup;
+        if (st) {
+          if (!isAutoSmooth && effectiveText !== st.lastText) {
+            const prevTxt = st.lastText || '';
+            const isPrefixGrow =
+              prevTxt.length >= 2 &&
+              effectiveText.length > prevTxt.length &&
+              effectiveText.startsWith(prevTxt) &&
+              (now - st.lastTextChangeMs < 1400);
+            if (isPrefixGrow) {
+              st.autoSmoothUntil = now + 5000;
+            }
+          }
+          if (st.autoSmoothUntil && now < st.autoSmoothUntil) {
+            isAutoSmooth = true;
+          }
+        }
+
+        if (!st) {
+          st = {
+            winEl: win,
+            textEl,
+            isRollup,
+            lastText: effectiveText,
+            lastTextChangeMs: now,
+            autoSmoothUntil: isRollup ? now + 5000 : 0,
+            cx: targetCx, vcx: 0,
+            cy: targetCy, vcy: 0,
+            w: isAutoSmooth ? targetW : targetW * 0.66, vw: isAutoSmooth ? 0 : 220,
+            h: isAutoSmooth ? targetH : targetH * 0.84, vh: isAutoSmooth ? 0 : 40,
+            sx: isAutoSmooth ? 0 : -0.14, vsx: isAutoSmooth ? 0 : 3.4,
+            sy: isAutoSmooth ? 0 : 0.08, vsy: isAutoSmooth ? 0 : -1.8,
+            ty: isAutoSmooth ? 0 : 8, vty: isAutoSmooth ? 0 : -56,
+            lastKickMs: now,
+            lastSeenMs: now
+          };
+          this.captionSlots.push(st);
+          if (!isAutoSmooth) anyAnimating = true;
+        } else {
+          const isNewLine = effectiveText !== st.lastText || st.textEl !== textEl;
+          st.winEl = win;
+          st.textEl = textEl;
+          st.isRollup = isRollup;
+          st.lastSeenMs = now;
+
+          if (isNewLine) {
+            const dw = targetW - st.w;
+            const dh = targetH - st.h;
+            st.lastText = effectiveText;
+            st.lastTextChangeMs = now;
+            if (!isAutoSmooth && now - st.lastKickMs > 150) {
+              // Expressive elastic horizontal-vertical stretch-bounce for manual subtitles
+              const dirW = dw >= 0 ? 1 : -1;
+              const growMag = Math.min(1, Math.abs(dw) / 140);
+              st.vw += dw * 3.2;
+              st.vh += dh * 2.4;
+              st.sx = Math.max(-0.15, Math.min(0.15, st.sx - dirW * (0.06 + growMag * 0.05)));
+              st.vsx = Math.max(-4.0, Math.min(4.0, st.vsx + dirW * (2.6 + growMag * 1.4)));
+              st.sy = Math.max(-0.1, Math.min(0.12, st.sy + dirW * 0.05));
+              st.vsy = Math.max(-2.6, Math.min(2.6, st.vsy - dirW * 1.6));
+              st.ty = Math.min(8, st.ty + 3.5);
+              st.vty = Math.max(-60, st.vty - 36);
+              st.lastKickMs = now;
+            }
+            anyAnimating = true;
+          }
+
+          // While dragging subtitle (or on large screen jump), track cursor 1:1 with zero lag!
+          if (dragNow || Math.abs(targetCx - st.cx) > 320 || Math.abs(targetCy - st.cy) > 240) {
+            st.cx = targetCx; st.vcx = 0;
+            st.cy = targetCy; st.vcy = 0;
+            if (!dragNow) {
+              st.w = targetW; st.vw = 0;
+              st.h = targetH; st.vh = 0;
+            }
+          }
+        }
+        usedSlots.add(st);
+
+        // Auto-generated captions: critically damped smooth ease-in-out (ζ = 1.0, zero overshoot/bounce)
+        // Manual subtitles: underdamped elastic morph spring (visibly stretches & rebounds!)
+        const Kb = isAutoSmooth ? 225 : 175;
+        const Db = isAutoSmooth ? 30.0 : 14.5;
+        st.vcx += (Kb * (targetCx - st.cx) - Db * st.vcx) * stepDt;
+        st.cx += st.vcx * stepDt;
+        st.vcy += (Kb * (targetCy - st.cy) - Db * st.vcy) * stepDt;
+        st.cy += st.vcy * stepDt;
+        st.vw += (Kb * (targetW - st.w) - Db * st.vw) * stepDt;
+        st.w = Math.max(20, st.w + st.vw * stepDt);
+        st.vh += (Kb * (targetH - st.h) - Db * st.vh) * stepDt;
+        st.h = Math.max(20, st.h + st.vh * stepDt);
+
+        if (isAutoSmooth) {
+          st.sx = 0; st.vsx = 0;
+          st.sy = 0; st.vsy = 0;
+          st.ty = 0; st.vty = 0;
+        } else {
+          const Kp = 220;
+          const Dp = 14.2;
+          st.vsx += (-Kp * st.sx - Dp * st.vsx) * stepDt;
+          st.sx = Math.max(-0.18, Math.min(0.18, st.sx + st.vsx * stepDt));
+          st.vsy += (-Kp * st.sy - Dp * st.vsy) * stepDt;
+          st.sy = Math.max(-0.14, Math.min(0.14, st.sy + st.vsy * stepDt));
+          st.vty += (-Kp * st.ty - Dp * st.vty) * stepDt;
+          st.ty = Math.max(-12, Math.min(16, st.ty + st.vty * stepDt));
+        }
+
+        const moving =
+          Math.abs(targetCx - st.cx) > 0.25 || Math.abs(st.vcx) > 1.2 ||
+          Math.abs(targetCy - st.cy) > 0.25 || Math.abs(st.vcy) > 1.2 ||
+          Math.abs(targetW - st.w) > 0.3 || Math.abs(st.vw) > 1.2 ||
+          Math.abs(targetH - st.h) > 0.3 || Math.abs(st.vh) > 1.2 ||
+          Math.abs(st.sx) > 0.0015 || Math.abs(st.vsx) > 0.015 ||
+          Math.abs(st.sy) > 0.0015 || Math.abs(st.vsy) > 0.015 ||
+          Math.abs(st.ty) > 0.15 || Math.abs(st.vty) > 0.8;
+
+        if (moving) {
+          anyAnimating = true;
+        } else {
+          st.cx = targetCx; st.vcx = 0;
+          st.cy = targetCy; st.vcy = 0;
+          st.w = targetW; st.vw = 0;
+          st.h = targetH; st.vh = 0;
+          st.sx = 0; st.vsx = 0;
+          st.sy = 0; st.vsy = 0;
+          st.ty = 0; st.vty = 0;
+        }
+
+        const scX = isAutoSmooth ? 1.0 : Math.max(0.82, Math.min(1.18, 1.0 + st.sx));
+        const scY = isAutoSmooth ? 1.0 : Math.max(0.86, Math.min(1.14, 1.0 + st.sy));
+        if (!isRollup) {
+          const txDom = st.cx - targetCx;
+          const tyDom = (st.cy - targetCy) + st.ty;
+          if (!isAutoSmooth && (Math.abs(txDom) > 0.05 || Math.abs(tyDom) > 0.05 || Math.abs(scX - 1.0) > 0.001 || Math.abs(scY - 1.0) > 0.001)) {
+            textEl.style.transform = `translate3d(${txDom.toFixed(2)}px, ${tyDom.toFixed(2)}px, 0) scale(${scX.toFixed(4)}, ${scY.toFixed(4)})`;
+          } else if (textEl.style.transform) {
+            textEl.style.transform = '';
+          }
+        }
+
+        const drawnW = st.w * scX;
+        const drawnH = st.h * scY;
+        const softR = Math.min(Math.min(st.w, st.h) * 0.44, maxCornerR);
+        pills.push({
+          el: win,
+          isCaption: true,
+          left: st.cx - drawnW * 0.5,
+          top: st.cy + st.ty - drawnH * 0.5,
+          width: drawnW,
+          height: drawnH,
+          scaleX: scX,
+          scaleY: scY,
+          borderRadius: softR,
+          customRadius: softR,
+          clickPulse: 0
+        });
+      }
+
+      // Prune stale unused slots older than 550ms
+      this.captionSlots = this.captionSlots.filter((st) => usedSlots.has(st) || (now - st.lastSeenMs < 550));
+
+      return { pills, active: anyAnimating };
     }
 
     getOpenPopups() {
@@ -951,14 +2147,10 @@
 
     beginSettingsClose(el) {
       if (!el || !el.isConnected) return;
-      const sp = this.pillSprings.get(el);
-      const m = this.popupMorph;
-      const startTx = (sp ? sp.tx : 0) + (m.initialized ? m.tx : 0);
-      const startTy = (sp ? sp.ty : 0) + (m.initialized ? m.ty : 0);
-      const startScale = sp ? sp.scale : 1.0;
-      const startRx = (sp ? sp.rx : 0) + (m.initialized ? m.rx : 0);
-      const startRy = (sp ? sp.ry : 0) + (m.initialized ? m.ry : 0);
-      const startRz = (sp ? sp.rz : 0) + (m.initialized ? m.rz : 0);
+      const prevMorph = this.settingsLiquidMorph;
+      const startU = prevMorph ? Math.max(0.06, Math.min(1.22, prevMorph.u)) : 1.0;
+      const prevVel = prevMorph ? prevMorph.vel : 0.0;
+      this.settingsLiquidMorph = null;
 
       this.pillSprings.delete(el);
       this.wasSettingsOpen = false;
@@ -967,19 +2159,22 @@
       el.classList.add('yt-lg-popup-closing');
       const r = el.getBoundingClientRect();
       const launchDist = Math.min(240, Math.max(135, Math.round((r.height || 220) * 0.72 + 48)));
+      // Anticipate-and-slam suction curve: brief crisp apex hang when closing from open,
+      // then accelerating gravity+suction plunge hitting u = 0 at PEAK velocity (non-linear & interruptible!)
+      const initVel = startU > 0.72
+        ? Math.max(2.35, Math.min(3.4, prevVel * 0.35 + 2.55))
+        : Math.min(prevVel * 0.35, -1.8);
       this.closingSettings = {
         el,
+        u: startU,
+        vel: initVel,
+        lastMs: performance.now(),
         startMs: performance.now(),
-        duration: 315,
-        launchDist,
-        startTx,
-        startTy,
-        startScale,
-        startRx,
-        startRy,
-        startRz
+        duration: 240,
+        absorbed: false,
+        launchDist
       };
-      this.markDirty(32);
+      this.markDirty(56);
     }
 
     finishSettingsClose(forReopen = false) {
@@ -1002,7 +2197,157 @@
       }
     }
 
-    renderPopups(popups, video, videoRect, dpr, isPlaying, videoChanged) {
+    findSettingsAnchorPill(pillsViewport) {
+      if (!pillsViewport || pillsViewport.length === 0 || !this.chromeControls) return null;
+      const gearBtn = this.chromeControls.querySelector('.ytp-settings-button');
+      let anchorPill = null;
+      if (gearBtn) {
+        for (let i = 0; i < pillsViewport.length; i++) {
+          const p = pillsViewport[i];
+          if (p.el && (p.el === gearBtn || p.el.contains(gearBtn))) {
+            anchorPill = p;
+            break;
+          }
+        }
+      }
+      if (!anchorPill) {
+        for (let i = 0; i < pillsViewport.length; i++) {
+          const p = pillsViewport[i];
+          if (p.el && p.el.classList && (p.el.classList.contains('ytp-right-controls') || p.el.classList.contains('ytp-right-controls-left') || p.el.classList.contains('ytp-right-controls-right'))) {
+            anchorPill = p;
+            break;
+          }
+        }
+      }
+      if (!anchorPill) return null;
+      let gearCx = anchorPill.left + anchorPill.width * 0.5;
+      if (gearBtn && isElementVisible(gearBtn)) {
+        const gr = gearBtn.getBoundingClientRect();
+        if (gr.width > 4) gearCx = gr.left + gr.width * 0.5;
+      }
+      return { pill: anchorPill, gearCx };
+    }
+
+    computeSettingsLiquidMorphPose(u, restRect, anchorPill, gearCx, baseRadius, vel = 0, isClosing = false) {
+      const clamp01 = (v) => (v < 0 ? 0 : (v > 1 ? 1 : v));
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp01((x - e0) / Math.max(1e-4, e1 - e0));
+        return t * t * (3 - 2 * t);
+      };
+
+      const tLin = clamp01(u);
+      const over = isClosing
+        ? Math.max(-0.04, Math.min(0.14, u - 1.0))
+        : Math.max(-0.16, Math.min(0.28, u - 1.0));
+
+      // Droplet starts/ends nestled cleanly inside the Settings button (strictly above bottom rim!)
+      const startW = Math.min(
+        restRect.width * 0.34,
+        Math.max(anchorPill.height * (isClosing ? 0.96 : 1.12), 40)
+      );
+      const startH = anchorPill.height * 0.80;
+      const startCx = Math.max(
+        anchorPill.left + startW * 0.5 + 2,
+        Math.min(anchorPill.left + anchorPill.width - startW * 0.5 - 2, gearCx)
+      );
+      const startBottom = anchorPill.top + anchorPill.height * 0.5 + startH * 0.5;
+
+      const restCx = restRect.left + restRect.width * 0.5;
+      const restCy = restRect.top + restRect.height * 0.5;
+      const restBottom = restRect.bottom;
+
+      let curW, curH, curCx, curBottom, morphK, domOpacity;
+      if (isClosing) {
+        // Anticipate-and-slam suction: brief crisp upward wind-up at apex (over > 0),
+        // then funnels narrow & rockets straight down at peak speed into Settings!
+        const speedMag = Math.min(1.0, Math.max(0, -vel / 12.0));
+        const suckWave = Math.sin(Math.min(1, tLin / 0.88) * Math.PI) * (0.65 + 0.55 * speedMag);
+        const wT = Math.pow(tLin, 1.38);
+        const hT = Math.pow(tLin, 0.90);
+        const dropT = Math.pow(tLin, 0.86);
+        const apexLift = over > 0 ? over * 52 : 0;
+        curW = Math.max(24, (startW + (restRect.width - startW) * wT) * (1 - suckWave * 0.18 + Math.max(0, over) * 0.25));
+        curH = Math.max(24, (startH + (restRect.height - startH) * hT) * (1 + suckWave * 0.22 + Math.max(0, over) * 0.28));
+        curCx = startCx + (restCx - startCx) * Math.pow(tLin, 1.50);
+        curBottom = startBottom + (restBottom - startBottom) * dropT - apexLift;
+        const maxK = Math.min(60, Math.max(44, anchorPill.height * 1.42));
+        morphK = maxK * (1 - smoothstep(0.40, 0.92, tLin));
+        domOpacity = smoothstep(0.12, 0.48, tLin);
+      } else {
+        // Liquid pour-out: lush viscous droplet flows out of Settings gear, stretches & snaps free, then blooms with bounce!
+        const pourWave = Math.sin(Math.min(1, tLin / 0.72) * Math.PI);
+        const bloomW = Math.pow(tLin, 0.84);
+        const bloomH = Math.pow(tLin, 0.80);
+        const liftT = 1 - Math.pow(1 - tLin, 2.15);
+        curW = Math.max(
+          26,
+          (startW + (restRect.width - startW) * bloomW) * (1 - pourWave * 0.10 + over * 0.42)
+        );
+        curH = Math.max(
+          26,
+          (startH + (restRect.height - startH) * bloomH) * (1 + pourWave * 0.135 + over * 0.48)
+        );
+        curCx = startCx + (restCx - startCx) * (Math.pow(tLin, 0.90) + over * 0.08);
+        curBottom = startBottom + (restBottom - startBottom) * liftT - over * 34;
+        const maxK = Math.min(54, Math.max(38, anchorPill.height * 1.28));
+        morphK = maxK * (1 - smoothstep(0.32, 0.80, tLin));
+        domOpacity = smoothstep(0.16, 0.54, tLin);
+      }
+
+      const curCy = curBottom - curH * 0.5;
+      const fullRound = Math.min(curW, curH) * 0.5;
+      const curR = fullRound + (baseRadius - fullRound) * smoothstep(0.24, 0.88, tLin);
+
+      // Pure symmetrical vertical 3D pitch (rotateX only — clean Apple trapezoid bend, zero crooked sideways twist!)
+      let rx;
+      if (isClosing) {
+        const velNorm = Math.tanh(vel / 4.6);
+        const diveEnv = Math.pow(Math.sin(Math.min(1, tLin) * Math.PI), 0.65);
+        const gain = 0.62 + 0.70 * diveEnv;
+        // Brief apex nod on wind-up, then bold vertical pitch plunge into the Settings button
+        rx = 34 * velNorm * gain - Math.max(0, over) * 48;
+      } else {
+        const velNorm = Math.tanh(vel / 3.8);
+        const openPhase = 1.0 - tLin;
+        // Bold top-forward trapezoid flare as it springs up, rebounding cleanly on overshoot
+        rx = -(24 * velNorm + 22 * openPhase) + 34 * over;
+      }
+      rx = Math.max(-36, Math.min(36, rx));
+      const ry = 0;
+      const rz = 0;
+
+      return {
+        box: {
+          left: curCx - curW * 0.5,
+          top: curCy - curH * 0.5,
+          width: curW,
+          height: curH,
+          borderRadius: curR,
+          k: morphK
+        },
+        dom: {
+          tx: curCx - restCx,
+          ty: curCy - restCy,
+          scaleX: curW / Math.max(1, restRect.width),
+          scaleY: curH / Math.max(1, restRect.height),
+          rx,
+          ry,
+          rz,
+          opacity: domOpacity
+        }
+      };
+    }
+
+    kickAnchorBarSpring(anchorEl, vty, vsx, vsy) {
+      if (!anchorEl) return;
+      const sp = this.getOrCreateSpring(anchorEl);
+      if (sp.pressed) return;
+      sp.vty += vty;
+      sp.vsx += vsx;
+      sp.vsy += vsy;
+    }
+
+    renderPopups(popups, video, videoRect, dpr, isPlaying, videoChanged, hasRvfc, pillsViewport = []) {
       const { settingsEl, contextEl } = popups || {};
       this.activeContextEl = contextEl || null;
       const controlsRect = this.chromeControls ? this.chromeControls.getBoundingClientRect() : { height: 48 };
@@ -1010,10 +2355,17 @@
       const baseRadius = isBigMode ? 24 : 20;
       const MARGIN_PX = 28;
       let changed = false;
+      let settingsMorphPartner = null;
 
-      // 1. Settings menu Liquid Glass (open, morphing, OR downward 3D drop-close animation!)
+      // 1. Settings menu Liquid Glass (Non-linear iOS 27 spring: fluid pour-out open, fast vacuum suck-in close, 3D bend/tilt!)
+      let reopenState = null;
       if (settingsEl && this.closingSettings) {
-        // User clicked Settings again mid-close — cancel close cleanly and launch right back up!
+        // User spammed Settings open mid-close — preserve exact live (u, vel) for true non-linear reversal!
+        const cs = this.closingSettings;
+        reopenState = {
+          u: Math.max(0.02, Math.min(1.05, cs.u)),
+          vel: Math.max(cs.vel * 0.4, -2.0) + 5.4
+        };
         this.finishSettingsClose(true);
       }
 
@@ -1021,41 +2373,134 @@
         this.beginSettingsClose(this.lastSettingsEl);
       }
 
+      const anchorInfo = this.findSettingsAnchorPill(pillsViewport);
+
       if (!settingsEl && this.closingSettings) {
         const cs = this.closingSettings;
         const el = cs.el;
-        const elapsed = performance.now() - cs.startMs;
-        const p = Math.min(1, Math.max(0, elapsed / cs.duration));
-        if (!el || !el.isConnected || p >= 1) {
-          this.finishSettingsClose(false);
-        } else if (this.ensurePopupCanvas()) {
-          changed = true;
-          // Bouncy back-in anticipation pop UP slightly (~0..24%) then snappy 3D dive straight down!
-          const c1 = 2.2;
-          const e = (c1 + 1) * p * p * p - c1 * p * p;
-          const alpha = p < 0.44 ? 1.0 : Math.max(0, 1 - Math.pow((p - 0.44) / 0.56, 1.55));
-          const tx = cs.startTx * (1 - Math.max(0, e));
-          const ty = cs.startTy + (cs.launchDist - cs.startTy) * e;
-          const sc = Math.max(0.62, cs.startScale + (0.68 - cs.startScale) * e);
-          const rx = cs.startRx + (28 - cs.startRx) * e;
-          const ry = cs.startRy + (-16 - cs.startRy) * e;
-          const rz = cs.startRz + (-4.0 - cs.startRz) * e;
+        const now = performance.now();
+        const dt = Math.min(0.034, Math.max(0.001, (now - cs.lastMs) / 1000));
+        cs.lastMs = now;
+        const elapsed = now - cs.startMs;
 
+        // Accelerating anticipate-and-slam suction gravity (matches dense-apex -> explosive-plunge keyframe chart!)
+        // Zero braking as u -> 0 so it hits the Settings button at PEAK impact velocity!
+        const acc = -60 - 72 * Math.max(0, 1.08 - cs.u);
+        cs.vel = Math.max(-18.0, cs.vel + acc * dt);
+        cs.u += cs.vel * dt;
+
+        if (!el || !el.isConnected || cs.u <= 0.015 || elapsed > 520) {
+          this.finishSettingsClose(false);
+        } else {
+          changed = true;
           const rec = this.popupAnims.get(el);
           if (rec) rec.effect.setKeyframes([]);
           else el.style.transform = '';
           const r = el.getBoundingClientRect();
-          if (r.width >= 16 && r.height >= 16) {
+
+          if (r.width >= 16 && r.height >= 16 && anchorInfo) {
+            if (!cs.absorbed && cs.u <= 0.30) {
+              cs.absorbed = true;
+              // Explosive peak-velocity impact: punches the Settings button / control bar hard downward & rebounds!
+              const impactBoost = Math.max(0.85, Math.min(1.35, -cs.vel / 11.5));
+              const anchorSp = this.getOrCreateSpring(anchorInfo.pill.el);
+              if (!anchorSp.pressed) {
+                anchorSp.vty += 295 * impactBoost;
+                anchorSp.vsx += 1.28 * impactBoost;
+                anchorSp.vsy -= 1.42 * impactBoost;
+                anchorSp.vel -= 0.40 * impactBoost;
+              }
+              for (let pi = 0; pi < pillsViewport.length; pi++) {
+                const other = pillsViewport[pi];
+                if (!other || !other.el || other.el === anchorInfo.pill.el) continue;
+                const otherCx = other.left + other.width * 0.5;
+                const dist = Math.abs(otherCx - anchorInfo.gearCx);
+                const att = Math.max(0.22, 1.0 - dist / Math.max(420, this.playerEl.clientWidth * 0.9));
+                const osp = this.getOrCreateSpring(other.el);
+                if (!osp.pressed) {
+                  osp.vty += 92 * att * impactBoost;
+                  osp.vsy -= 0.38 * att * impactBoost;
+                  osp.vsx += 0.28 * att * impactBoost;
+                }
+              }
+              this.markDirty(56);
+            }
+
+            const pose = this.computeSettingsLiquidMorphPose(cs.u, r, anchorInfo.pill, anchorInfo.gearCx, baseRadius, cs.vel, true);
+            const has3d = Math.abs(pose.dom.rx) > 0.04 || Math.abs(pose.dom.ry) > 0.04 || Math.abs(pose.dom.rz) > 0.03;
+            const tiltScale = pose.box.k > 0.5 ? Math.min(1, Math.max(0, (cs.u - 0.25) / 0.5)) : 1.0;
+            const tilt3d = has3d && tiltScale > 0.02
+              ? `perspective(560px) rotateX(${(pose.dom.rx * tiltScale).toFixed(2)}deg) rotateY(${(pose.dom.ry * tiltScale).toFixed(2)}deg) rotateZ(${(pose.dom.rz * tiltScale).toFixed(2)}deg)`
+              : '';
+            const orig = `${(r.width * 0.5).toFixed(1)}px ${(r.height * 0.5).toFixed(1)}px`;
+            const tr = tilt3d
+              ? `translate3d(${pose.dom.tx.toFixed(2)}px, ${pose.dom.ty.toFixed(2)}px, 0) ${tilt3d} scale(${pose.dom.scaleX.toFixed(4)}, ${pose.dom.scaleY.toFixed(4)})`
+              : `translate3d(${pose.dom.tx.toFixed(2)}px, ${pose.dom.ty.toFixed(2)}px, 0) scale(${pose.dom.scaleX.toFixed(4)}, ${pose.dom.scaleY.toFixed(4)})`;
+            this.setPopupTransform(el, tr, orig);
+            el.style.opacity = pose.dom.opacity.toFixed(3);
+
+            if (pose.box.k > 0.5) {
+              if (this.popupCanvas) {
+                this.popupCanvas.classList.remove('yt-lg-visible');
+                this.popupCanvas.style.transform = '';
+                this.popupCanvas.style.opacity = '';
+                this.lastPopupGeometrySig = '';
+              }
+              settingsMorphPartner = {
+                anchorEl: anchorInfo.pill.el,
+                ...pose.box
+              };
+            } else if (this.ensurePopupCanvas()) {
+              const offsetRefEl = this.popupCanvas.offsetParent || this.playerEl;
+              const offsetRefRect = offsetRefEl.getBoundingClientRect();
+              const pLeft = Math.floor(pose.box.left - MARGIN_PX);
+              const pTop = Math.floor(pose.box.top - MARGIN_PX);
+              const pW = Math.ceil(pose.box.width + MARGIN_PX * 2);
+              const pH = Math.ceil(pose.box.height + MARGIN_PX * 2);
+              this.popupCanvas.style.left = `${pLeft - offsetRefRect.left}px`;
+              this.popupCanvas.style.top = `${pTop - offsetRefRect.top}px`;
+              this.popupCanvas.style.width = `${pW}px`;
+              this.popupCanvas.style.height = `${pH}px`;
+              this.popupCanvas.style.transformOrigin = 'center center';
+              this.popupCanvas.style.transform = tilt3d;
+              this.popupCanvas.style.opacity = '';
+              this.popupCanvas.classList.add('yt-lg-visible');
+              this.lastPopupGeometrySig = '';
+              if (this.popupRenderer.updateSource(video, this.videoFrameId)) {
+                this.popupRenderer.resize(pW, pH, dpr, currentSettings.blurDownscale);
+                this.popupRenderer.render({
+                  dpr,
+                  canvasRect: { left: pLeft, top: pTop, width: pW, height: pH },
+                  videoRect,
+                  pills: [
+                    {
+                      x: pose.box.left - pLeft,
+                      y: pose.box.top - pTop,
+                      width: pose.box.width,
+                      height: pose.box.height,
+                      scaleX: pose.dom.scaleX,
+                      scaleY: pose.dom.scaleY,
+                      borderRadius: pose.box.borderRadius,
+                      clickPulse: 0
+                    }
+                  ],
+                  pointer: this.pointer,
+                  settings: currentSettings
+                });
+              }
+            }
+          } else if (r.width >= 16 && r.height >= 16 && this.ensurePopupCanvas()) {
+            // Fallback fast dive close if bottom bar is hidden
+            const p = Math.min(1, Math.max(0, 1 - cs.u));
+            const alpha = Math.max(0, Math.min(1, cs.u * 1.25));
+            const ty = cs.launchDist * p * p;
+            const sc = Math.max(0.62, 1.0 - 0.34 * p);
             const newW = r.width * sc;
             const newH = r.height * sc;
-            const cx = r.left + r.width * 0.5 + tx;
-            const cy = r.top + r.height * 0.5 + ty;
-            const pillLeft = cx - newW * 0.5;
-            const pillTop = cy - newH * 0.5;
-            const tilt3d = `perspective(720px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg)`;
+            const pillLeft = r.left + r.width * 0.5 - newW * 0.5;
+            const pillTop = r.top + r.height * 0.5 + ty - newH * 0.5;
             const orig = `${(r.width * 0.5).toFixed(1)}px ${(r.height * 0.5).toFixed(1)}px`;
-            const tr = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) ${tilt3d} scale(${sc.toFixed(4)}, ${sc.toFixed(4)})`;
-            this.setPopupTransform(el, tr, orig);
+            this.setPopupTransform(el, `translate3d(0px, ${ty.toFixed(2)}px, 0) scale(${sc.toFixed(4)}, ${sc.toFixed(4)})`, orig);
             el.style.opacity = alpha.toFixed(3);
 
             const offsetRefEl = this.popupCanvas.offsetParent || this.playerEl;
@@ -1068,13 +2513,11 @@
             this.popupCanvas.style.top = `${pTop - offsetRefRect.top}px`;
             this.popupCanvas.style.width = `${pW}px`;
             this.popupCanvas.style.height = `${pH}px`;
-            this.popupCanvas.style.transformOrigin = 'center center';
-            this.popupCanvas.style.transform = tilt3d;
+            this.popupCanvas.style.transform = '';
             this.popupCanvas.style.opacity = alpha.toFixed(3);
             this.popupCanvas.classList.add('yt-lg-visible');
             this.lastPopupGeometrySig = '';
-
-            if (this.popupRenderer.updateSource(video)) {
+            if (this.popupRenderer.updateSource(video, this.videoFrameId)) {
               this.popupRenderer.resize(pW, pH, dpr, currentSettings.blurDownscale);
               this.popupRenderer.render({
                 dpr,
@@ -1106,123 +2549,230 @@
         }
         this.lastPopupGeometrySig = '';
         this.wasSettingsOpen = false;
+        this.subPanelActive = false;
+        this.subPanelExpandedH = 0;
+        this.mainPanelLayoutActive = false;
+        this.mainPanelExpandedH = 0;
+        this.settingsLiquidMorph = null;
         this.resetPopupMorph();
-      } else if (this.ensurePopupCanvas()) {
+      } else {
         this.lastSettingsEl = settingsEl;
-        this.popupCanvas.style.opacity = '';
-        settingsEl.style.opacity = '';
+        // CRITICAL: Always clear any active transform on settingsEl BEFORE measuring its ground-truth rest rect
+        // so Liquid Morph never feeds back its own previous-frame scale/translate and exposes text outside the glass!
+        const prevSetRec = this.popupAnims.get(settingsEl);
+        if (prevSetRec) prevSetRec.effect.setKeyframes([]);
+        else if (settingsEl.style.transform) settingsEl.style.transform = '';
+
+        this.ensureSubtitleSizeControl(settingsEl);
+        this.ensureLayoutEditMenuItem(settingsEl);
         if (this.resizeObserver && this.observedSettingsEl !== settingsEl) {
           this.resizeObserver.observe(settingsEl);
           this.observedSettingsEl = settingsEl;
         }
         const r = settingsEl.getBoundingClientRect();
         if (r.width >= 16 && r.height >= 16) {
-          // Trigger iOS 27 bottom-up spring launch with 3D perspective tilt & corner bend inertia
+          // Trigger Liquid Morph pour-out emergence out of the Settings button (non-linear if reopened mid-close!)
           if (!this.wasSettingsOpen) {
             this.wasSettingsOpen = true;
-            const launchDist = Math.min(240, Math.max(125, Math.round(r.height * 0.72 + 48)));
-            const sp = this.getOrCreateSpring(settingsEl);
-            sp.pressed = false;
-            sp.popIn = true;
-            sp.scale = 0.78;
-            sp.vel = 2.4;
-            sp.target = 1.0;
-            sp.tx = 0;
-            sp.vtx = 0;
-            sp.targetTx = 0;
-            sp.ty = launchDist;
-            sp.vty = -launchDist * 3.1;
-            sp.targetTy = 0;
-            sp.sx = -0.06;
-            sp.vsx = 0.25;
-            sp.targetSx = 0;
-            sp.sy = 0.09;
-            sp.vsy = -0.25;
-            sp.targetSy = 0;
-            // 3D corner bend (rises tilted back from bottom-right gear icon, crests & rebounds)
-            sp.rx = 24;
-            sp.vrx = -160;
-            sp.targetRx = 0;
-            sp.ry = -14;
-            sp.vry = 92;
-            sp.targetRy = 0;
-            sp.rz = -3.4;
-            sp.vrz = 22;
-            sp.targetRz = 0;
-            sp.pulse = 0;
-            sp.targetPulse = 0;
-            this.markDirty(64);
-            changed = true;
-          }
-          const morph = this.stepPopupMorph(settingsEl, r, this.lastDt);
-          if (morph && morph.active) changed = true;
-
-          const pill = {
-            el: settingsEl,
-            isPopup: true,
-            left: r.left,
-            top: r.top,
-            width: r.width,
-            height: r.height,
-            borderRadius: Math.min(Math.min(r.width, r.height) * 0.5, baseRadius),
-            clickPulse: 0
-          };
-          this.applySpringToPill(pill, morph);
-
-          // Apply identical 3D perspective tilt around canvas center so WebGL glass & DOM text bend 1:1
-          if (pill.tilt3d) {
-            this.popupCanvas.style.transformOrigin = 'center center';
-            this.popupCanvas.style.transform = pill.tilt3d;
-          } else if (this.popupCanvas.style.transform) {
-            this.popupCanvas.style.transform = '';
-          }
-
-          const offsetRefEl = this.popupCanvas.offsetParent || this.playerEl;
-          const offsetRefRect = offsetRefEl.getBoundingClientRect();
-          const pLeft = Math.floor(pill.left - MARGIN_PX);
-          const pTop = Math.floor(pill.top - MARGIN_PX);
-          const pW = Math.ceil(pill.width + MARGIN_PX * 2);
-          const pH = Math.ceil(pill.height + MARGIN_PX * 2);
-
-          const pSig = `${pLeft},${pTop},${pW},${pH},${Math.round(pill.left * 2)},${Math.round(pill.top * 2)},${Math.round(pill.width * 2)},${Math.round(pill.height * 2)},${Math.round((pill.scaleX || 1) * 1000)},${Math.round((pill.scaleY || 1) * 1000)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
-          const pGeomChanged = pSig !== this.lastPopupGeometrySig;
-          if (pGeomChanged) changed = true;
-
-          if (isPlaying || videoChanged || pGeomChanged || this.dirtyFrames > 0) {
-            if (pGeomChanged) {
-              this.popupCanvas.style.left = `${pLeft - offsetRefRect.left}px`;
-              this.popupCanvas.style.top = `${pTop - offsetRefRect.top}px`;
-              this.popupCanvas.style.width = `${pW}px`;
-              this.popupCanvas.style.height = `${pH}px`;
-              this.lastPopupGeometrySig = pSig;
-            }
-            if (this.popupRenderer.updateSource(video)) {
-              this.popupRenderer.resize(pW, pH, dpr, currentSettings.blurDownscale);
-              this.popupRenderer.render({
-                dpr,
-                canvasRect: { left: pLeft, top: pTop, width: pW, height: pH },
-                videoRect,
-                pills: [
-                  {
-                    x: pill.left - pLeft,
-                    y: pill.top - pTop,
-                    width: pill.width,
-                    height: pill.height,
-                    scaleX: pill.scaleX || 1,
-                    scaleY: pill.scaleY || 1,
-                    borderRadius: pill.borderRadius,
-                    clickX: pill.clickX,
-                    clickY: pill.clickY,
-                    clickPulse: pill.clickPulse || 0
-                  }
-                ],
-                pointer: this.pointer,
-                settings: currentSettings
-              });
+            this.resetPopupMorph();
+            if (anchorInfo) {
+              this.settingsLiquidMorph = {
+                u: reopenState ? reopenState.u : 0.0,
+                vel: reopenState ? reopenState.vel : 5.2,
+                snapped: Boolean(reopenState && reopenState.u >= 0.58),
+                lastMs: performance.now()
+              };
+              this.kickAnchorBarSpring(anchorInfo.pill.el, -28, -0.14, 0.22);
+              this.markDirty(88);
+              changed = true;
             }
           }
-          // Reveal in lockstep with YouTube's native 0.1s opacity transition AFTER pixels are ready!
-          this.popupCanvas.classList.add('yt-lg-visible');
+
+          // Step active Liquid Morph spring — 100% interactive, non-linear, with 3D bend/tilt & fluid pour-out!
+          let detachedMorphPose = null;
+          let usingMetaballNow = false;
+          if (this.settingsLiquidMorph && anchorInfo) {
+            const m = this.settingsLiquidMorph;
+            const now = performance.now();
+            const dt = Math.min(0.034, Math.max(0.001, (now - m.lastMs) / 1000));
+            m.lastMs = now;
+
+            const acc = 220 * (1.0 - m.u) - 14.5 * m.vel;
+            m.vel += acc * dt;
+            m.u += m.vel * dt;
+
+            if (!m.snapped && m.u >= 0.58) {
+              m.snapped = true;
+              this.kickAnchorBarSpring(anchorInfo.pill.el, 28, 0.18, -0.22);
+            }
+
+            if (Math.abs(1.0 - m.u) < 0.003 && Math.abs(m.vel) < 0.025) {
+              // Settled! Seamlessly hand off to popupCanvas without cancelling any active drag-stretch spring
+              this.settingsLiquidMorph = null;
+              settingsEl.style.opacity = '';
+              if (!this.pillSprings.has(settingsEl)) {
+                this.cancelPopupTransform(settingsEl);
+              }
+              this.resetPopupMorph();
+              this.markDirty(6);
+            } else {
+              changed = true;
+              const pose = this.computeSettingsLiquidMorphPose(m.u, r, anchorInfo.pill, anchorInfo.gearCx, baseRadius, m.vel, false);
+              if (pose.box.k > 0.5) {
+                // Fused liquid meniscus phase: compose any live mid-morph grab/drag + 3D bend/tilt directly onto the metaball!
+                usingMetaballNow = true;
+                const dragSp = this.pillSprings.get(settingsEl);
+                let boxLeft = pose.box.left;
+                let boxTop = pose.box.top;
+                let boxW = pose.box.width;
+                let boxH = pose.box.height;
+                let domTx = pose.dom.tx;
+                let domTy = pose.dom.ty;
+                let domSx = pose.dom.scaleX;
+                let domSy = pose.dom.scaleY;
+                const tiltScale = Math.min(1, Math.max(0, (m.u - 0.25) / 0.5));
+                let rx = pose.dom.rx * tiltScale;
+                let ry = pose.dom.ry * tiltScale;
+                let rz = pose.dom.rz * tiltScale;
+                if (dragSp) {
+                  const dDelta = dragSp.scale - 1.0;
+                  const dSx = Math.max(0.72, Math.min(1.18, 1.0 + dDelta * 0.42 + dragSp.sx * 0.42));
+                  const dSy = Math.max(0.72, Math.min(1.18, 1.0 + dDelta * 0.42 + dragSp.sy * 0.42));
+                  const cx = boxLeft + boxW * 0.5 + dragSp.tx;
+                  const cy = boxTop + boxH * 0.5 + dragSp.ty;
+                  boxW *= dSx;
+                  boxH *= dSy;
+                  boxLeft = cx - boxW * 0.5;
+                  boxTop = cy - boxH * 0.5;
+                  domTx += dragSp.tx;
+                  domTy += dragSp.ty;
+                  domSx *= dSx;
+                  domSy *= dSy;
+                  rx += dragSp.rx;
+                  ry += dragSp.ry;
+                  rz += dragSp.rz;
+                }
+                const tilt3d = (Math.abs(rx) > 0.04 || Math.abs(ry) > 0.04 || Math.abs(rz) > 0.03)
+                  ? `perspective(560px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg) `
+                  : '';
+                const orig = `${(r.width * 0.5).toFixed(1)}px ${(r.height * 0.5).toFixed(1)}px`;
+                const tr = `translate3d(${domTx.toFixed(2)}px, ${domTy.toFixed(2)}px, 0) ${tilt3d}scale(${domSx.toFixed(4)}, ${domSy.toFixed(4)})`;
+                this.setPopupTransform(settingsEl, tr, orig);
+                settingsEl.style.opacity = pose.dom.opacity.toFixed(3);
+
+                if (this.popupCanvas) {
+                  this.popupCanvas.classList.remove('yt-lg-visible');
+                  this.popupCanvas.style.transform = '';
+                  this.popupCanvas.style.opacity = '';
+                  this.lastPopupGeometrySig = '';
+                }
+                settingsMorphPartner = {
+                  anchorEl: anchorInfo.pill.el,
+                  left: boxLeft,
+                  top: boxTop,
+                  width: boxW,
+                  height: boxH,
+                  borderRadius: pose.box.borderRadius,
+                  k: pose.box.k
+                };
+              } else {
+                // Detached bounce phase: render through popupCanvas so full drag-stretch, 3D bend/tilt, & cursor glow work live!
+                detachedMorphPose = pose;
+              }
+            }
+          } else if (this.settingsLiquidMorph && !anchorInfo) {
+            this.settingsLiquidMorph = null;
+            settingsEl.style.opacity = '';
+          }
+
+          if (!usingMetaballNow && this.ensurePopupCanvas()) {
+            this.popupCanvas.style.opacity = '';
+            settingsEl.style.opacity = detachedMorphPose && detachedMorphPose.dom.opacity < 0.995
+              ? detachedMorphPose.dom.opacity.toFixed(3)
+              : '';
+            const morph = detachedMorphPose
+              ? {
+                  tx: detachedMorphPose.dom.tx,
+                  ty: detachedMorphPose.dom.ty,
+                  sX: detachedMorphPose.dom.scaleX,
+                  sY: detachedMorphPose.dom.scaleY,
+                  rx: detachedMorphPose.dom.rx,
+                  ry: detachedMorphPose.dom.ry,
+                  rz: detachedMorphPose.dom.rz,
+                  active: true
+                }
+              : this.stepPopupMorph(settingsEl, r, this.lastDt);
+            if (morph && morph.active) changed = true;
+
+            const pill = {
+              el: settingsEl,
+              isPopup: true,
+              left: r.left,
+              top: r.top,
+              width: r.width,
+              height: r.height,
+              borderRadius: detachedMorphPose
+                ? detachedMorphPose.box.borderRadius
+                : Math.min(Math.min(r.width, r.height) * 0.5, baseRadius),
+              clickPulse: 0
+            };
+            this.applySpringToPill(pill, morph);
+
+            // Apply identical 3D perspective tilt around canvas center so WebGL glass & DOM text bend 1:1
+            if (pill.tilt3d) {
+              this.popupCanvas.style.transformOrigin = 'center center';
+              this.popupCanvas.style.transform = pill.tilt3d;
+            } else if (this.popupCanvas.style.transform) {
+              this.popupCanvas.style.transform = '';
+            }
+
+            const offsetRefEl = this.popupCanvas.offsetParent || this.playerEl;
+            const offsetRefRect = offsetRefEl.getBoundingClientRect();
+            const pLeft = Math.floor(pill.left - MARGIN_PX);
+            const pTop = Math.floor(pill.top - MARGIN_PX);
+            const pW = Math.ceil(pill.width + MARGIN_PX * 2);
+            const pH = Math.ceil(pill.height + MARGIN_PX * 2);
+
+            const pSig = `${pLeft},${pTop},${pW},${pH},${Math.round(pill.left * 2)},${Math.round(pill.top * 2)},${Math.round(pill.width * 2)},${Math.round(pill.height * 2)},${Math.round((pill.scaleX || 1) * 1000)},${Math.round((pill.scaleY || 1) * 1000)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
+            const pGeomChanged = pSig !== this.lastPopupGeometrySig;
+            if (pGeomChanged) changed = true;
+
+            if ((!hasRvfc && isPlaying) || videoChanged || pGeomChanged || this.dirtyFrames > 0) {
+              if (pGeomChanged) {
+                this.popupCanvas.style.left = `${pLeft - offsetRefRect.left}px`;
+                this.popupCanvas.style.top = `${pTop - offsetRefRect.top}px`;
+                this.popupCanvas.style.width = `${pW}px`;
+                this.popupCanvas.style.height = `${pH}px`;
+                this.lastPopupGeometrySig = pSig;
+              }
+              if (this.popupRenderer.updateSource(video, this.videoFrameId)) {
+                this.popupRenderer.resize(pW, pH, dpr, currentSettings.blurDownscale);
+                this.popupRenderer.render({
+                  dpr,
+                  canvasRect: { left: pLeft, top: pTop, width: pW, height: pH },
+                  videoRect,
+                  pills: [
+                    {
+                      x: pill.left - pLeft,
+                      y: pill.top - pTop,
+                      width: pill.width,
+                      height: pill.height,
+                      scaleX: pill.scaleX || 1,
+                      scaleY: pill.scaleY || 1,
+                      borderRadius: pill.borderRadius,
+                      clickX: pill.clickX,
+                      clickY: pill.clickY,
+                      clickPulse: pill.clickPulse || 0
+                    }
+                  ],
+                  pointer: this.pointer,
+                  settings: currentSettings
+                });
+              }
+            }
+            // Reveal in lockstep with YouTube's native 0.1s opacity transition AFTER pixels are ready!
+            this.popupCanvas.classList.add('yt-lg-visible');
+          }
         }
       }
 
@@ -1237,21 +2787,21 @@
       } else if (this.ensureContextCanvas(contextEl)) {
         const r = contextEl.getBoundingClientRect();
         if (r.width >= 16 && r.height >= 16) {
-          // Trigger crisp iOS 27 3D tilt-bend spring launch when Right-Click context menu opens
+          // Trigger crisp symmetrical top-down 3D vertical pitch launch (rotateX only) when Right-Click context menu opens
           if (!this.wasContextOpen) {
             this.wasContextOpen = true;
-            const cursorSide = this.pointer.initialized && this.pointer.x > r.left + r.width * 0.5 ? -1 : 1;
             const sp = this.getOrCreateSpring(contextEl);
             sp.pressed = false;
             sp.popIn = true;
-            sp.scale = 0.82;
-            sp.vel = 2.9;
+            sp.scale = 0.84;
+            sp.vel = 2.75;
             sp.target = 1.0;
             sp.tx = 0;
             sp.vtx = 0;
             sp.targetTx = 0;
-            sp.ty = 32;
-            sp.vty = -165;
+            // Drop & unfurl downward from the top with elastic bounce
+            sp.ty = -36;
+            sp.vty = 185;
             sp.targetTy = 0;
             sp.sx = -0.04;
             sp.vsx = 0.18;
@@ -1259,15 +2809,15 @@
             sp.sy = 0.06;
             sp.vsy = -0.18;
             sp.targetSy = 0;
-            // 3D card tilt blooming out from the cursor corner
-            sp.rx = 22;
-            sp.vrx = -150;
+            // Pure symmetrical vertical trapezoid pitch (top narrower, bottom swinging forward toward viewer)
+            sp.rx = 32;
+            sp.vrx = -210;
             sp.targetRx = 0;
-            sp.ry = cursorSide * 15;
-            sp.vry = -cursorSide * 95;
+            sp.ry = 0;
+            sp.vry = 0;
             sp.targetRy = 0;
-            sp.rz = cursorSide * 3.0;
-            sp.vrz = -cursorSide * 20;
+            sp.rz = 0;
+            sp.vrz = 0;
             sp.targetRz = 0;
             sp.pulse = 0;
             sp.targetPulse = 0;
@@ -1308,7 +2858,7 @@
           const cGeomChanged = cSig !== this.lastContextGeometrySig;
           if (cGeomChanged) changed = true;
 
-          if (isPlaying || videoChanged || cGeomChanged || this.dirtyFrames > 0) {
+          if ((!hasRvfc && isPlaying) || videoChanged || cGeomChanged || this.dirtyFrames > 0) {
             if (cGeomChanged) {
               this.contextCanvas.style.left = `${cLeft}px`;
               this.contextCanvas.style.top = `${cTop}px`;
@@ -1316,7 +2866,7 @@
               this.contextCanvas.style.height = `${cH}px`;
               this.lastContextGeometrySig = cSig;
             }
-            if (this.contextRenderer.updateSource(video)) {
+            if (this.contextRenderer.updateSource(video, this.videoFrameId)) {
               this.contextRenderer.resize(cW, cH, dpr, currentSettings.blurDownscale);
               this.contextRenderer.render({
                 dpr,
@@ -1345,42 +2895,13 @@
         }
       }
 
-      return changed;
+      return { changed, settingsMorphPartner };
     }
 
     ensureCenterOverlay() {
-      if (this.centerContainer && this.centerCanvas) return;
+      if (this.centerContainer) return;
 
       const hostParent = this.chromeBottom.parentNode || this.playerEl;
-
-      this.centerCanvas = document.createElement('canvas');
-      this.centerCanvas.className = 'yt-lg-center-canvas';
-      this.centerCanvas.setAttribute('aria-hidden', 'true');
-      hostParent.insertBefore(this.centerCanvas, this.chromeBottom);
-
-      try {
-        this.centerRenderer = createLiquidGlassRenderer(this.centerCanvas);
-      } catch (err) {
-        console.warn('[YouTube Liquid Glass] Center WebGL init failed:', err);
-        this.centerCanvas.remove();
-        this.centerCanvas = null;
-        this.centerRenderer = null;
-        return;
-      }
-
-      this.onCenterContextLost = (e) => {
-        e.preventDefault();
-      };
-      this.onCenterContextRestored = () => {
-        try {
-          this.centerRenderer = createLiquidGlassRenderer(this.centerCanvas);
-          this.markDirty(6);
-        } catch (_err) {
-          // Ignore
-        }
-      };
-      this.centerCanvas.addEventListener('webglcontextlost', this.onCenterContextLost, false);
-      this.centerCanvas.addEventListener('webglcontextrestored', this.onCenterContextRestored, false);
 
       const container = document.createElement('div');
       container.className = 'yt-lg-center-controls';
@@ -1441,7 +2962,6 @@
       this.centerBackBtn = backBtn;
       this.centerPlayBtn = playBtn;
       this.centerFwdBtn = fwdBtn;
-      this.lastCenterGeometrySig = '';
       this.lastPlayState = '';
       this.lastSeekStepRendered = -1;
     }
@@ -1454,17 +2974,6 @@
         this.centerPlayBtn = null;
         this.centerFwdBtn = null;
       }
-      if (this.centerCanvas) {
-        this.centerCanvas.removeEventListener('webglcontextlost', this.onCenterContextLost);
-        this.centerCanvas.removeEventListener('webglcontextrestored', this.onCenterContextRestored);
-        this.centerCanvas.remove();
-        this.centerCanvas = null;
-      }
-      if (this.centerRenderer) {
-        this.centerRenderer.dispose();
-        this.centerRenderer = null;
-      }
-      this.lastCenterGeometrySig = '';
       this.lastPlayState = '';
       this.lastSeekStepRendered = -1;
     }
@@ -1598,7 +3107,8 @@
       const taggedKids = new Set();
 
       // Compute ONE uniform pill height & vertical centerline across the entire control bar
-      // so every button (Prev, Next, Play, Volume, Time, Chapter, Right Controls) aligns identically!
+      // and balance bottom margin === left/right outer corner margin for concentric symmetry!
+      const playerBox = this.playerEl.getBoundingClientRect();
       const controlsRect = this.chromeControls.getBoundingClientRect();
       const isBigMode = this.playerEl.classList.contains('ytp-big-mode') || controlsRect.height >= 56;
       const uniformH = isBigMode
@@ -1626,6 +3136,22 @@
         uniformCy = cySamples[Math.floor(cySamples.length * 0.5)];
       }
 
+      // Vertically center the glass bar cleanly at the exact midpoint between the timeline line above
+      // and the player's bottom edge below (so top gap to timeline === bottom gap to player edge)!
+      const progEl = this.chromeBottom && this.chromeBottom.querySelector('.ytp-progress-list');
+      const progRect = progEl ? progEl.getBoundingClientRect() : null;
+      const topBound = (progRect && progRect.width > 40 && progRect.bottom < playerBox.bottom - 24)
+        ? progRect.bottom
+        : controlsRect.top;
+      const nativeCy = uniformCy - this.lastControlsShiftY;
+      const desiredCy = (topBound + playerBox.bottom) * 0.5;
+      const wantShiftY = Math.max(-4, Math.min(12, Math.round(desiredCy - nativeCy)));
+      if (wantShiftY !== this.lastControlsShiftY) {
+        this.lastControlsShiftY = wantShiftY;
+        this.playerEl.style.setProperty('--yt-lg-controls-shift-y', `${wantShiftY}px`);
+        uniformCy = nativeCy + wantShiftY;
+      }
+
       const addControlPill = (el, kind, customRect = null) => {
         if (!el || !isElementVisible(el)) return;
         const isPopup = kind === 'popup';
@@ -1643,7 +3169,15 @@
           top = uniformCy - uniformH * 0.5;
 
           if (kind === 'circle') {
-            const cx = rect.left + rect.width * 0.5;
+            let cx = rect.left + rect.width * 0.5;
+            // Center circular pills on their visible SVG/IMG glyph if a 3rd-party button has uneven internal padding
+            const glyph = el.querySelector(':scope > svg, :scope > img');
+            if (glyph) {
+              const gr = glyph.getBoundingClientRect();
+              if (gr.width >= 8 && gr.width <= rect.width + 2 && gr.left >= rect.left - 2 && gr.right <= rect.right + 2) {
+                cx = gr.left + gr.width * 0.5;
+              }
+            }
             width = uniformH;
             left = cx - uniformH * 0.5;
           } else {
@@ -1661,6 +3195,7 @@
           ? Math.min(Math.min(finalW, finalH) * 0.5, uniformH * 0.5)
           : Math.min(finalW, finalH) * 0.5;
 
+        const elBr = customRect ? el.getBoundingClientRect() : rect;
         pills.push({
           el,
           left: left - pad,
@@ -1668,139 +3203,167 @@
           width: finalW,
           height: finalH,
           borderRadius: finalR,
-          isPopup
+          isPopup,
+          elLeft: elBr.left,
+          elTop: elBr.top
         });
         tagged.add(el);
       };
 
       const leftControls = this.chromeControls.querySelector('.ytp-left-controls');
-      if (leftControls) {
-        // 1. Play / Prev / Next buttons — crisp uniform circles
-        if (t.playControls) {
-          const hideBottomPlay = this.playerEl.classList.contains('yt-lg-center-mode');
-          const selector = hideBottomPlay
-            ? ':scope > .ytp-prev-button, :scope > .ytp-next-button'
-            : ':scope > .ytp-play-button, :scope > .ytp-prev-button, :scope > .ytp-next-button';
-          const playBtns = leftControls.querySelectorAll(selector);
-          for (const btn of playBtns) {
-            addControlPill(btn, 'circle');
-          }
+      const rightControls = this.chromeControls.querySelector('.ytp-right-controls');
+      const hideBottomPlay = this.playerEl.classList.contains('yt-lg-center-mode');
+      const rightMode = s.rightControlsMode === 'split' ? 'split' : 'grouped';
+
+      const collectBarChild = (child, allowRightGroups) => {
+        if (!child || !isElementVisible(child)) return;
+        const cl = child.classList;
+        if (cl.contains('ytp-play-button')) {
+          if (t.playControls && !hideBottomPlay) addControlPill(child, 'circle');
+          return;
         }
-
-        // 2. Volume pill — perfect circle when collapsed, smooth uniform capsule when expanded
-        if (t.volume) {
-          const volArea = leftControls.querySelector('.ytp-volume-area');
-          if (volArea && isElementVisible(volArea)) {
-            const muteBtn = volArea.querySelector('.ytp-mute-button');
-            const volPanel = volArea.querySelector('.ytp-volume-panel');
-            if (muteBtn) taggedKids.add(muteBtn);
-
-            const volRect = volArea.getBoundingClientRect();
-            const muteRect = muteBtn && isElementVisible(muteBtn) ? muteBtn.getBoundingClientRect() : volRect;
-            const panelRect = volPanel ? volPanel.getBoundingClientRect() : null;
-            const isExpanded = panelRect && panelRect.width >= 4;
-
-            const muteCx = muteRect.left + muteRect.width * 0.5;
-            const pillLeft = muteCx - uniformH * 0.5;
-            const pillRight = isExpanded
-              ? Math.max(pillLeft + uniformH, volRect.right, panelRect.right + 10)
-              : pillLeft + uniformH;
-
-            addControlPill(volArea, 'capsule', {
-              left: pillLeft,
-              top: uniformCy - uniformH * 0.5,
-              width: pillRight - pillLeft,
-              height: uniformH,
-              borderRadius: uniformH * 0.5
-            });
-          }
+        if (cl.contains('ytp-prev-button') || cl.contains('ytp-next-button')) {
+          if (t.playControls) addControlPill(child, 'circle');
+          return;
         }
+        if (cl.contains('ytp-volume-area')) {
+          if (!t.volume) return;
+          const muteBtn = child.querySelector('.ytp-mute-button');
+          const volPanel = child.querySelector('.ytp-volume-panel');
+          if (muteBtn) taggedKids.add(muteBtn);
 
-        // 3. Time display pill — uniform height full capsule
-        if (t.time) {
-          const timeWrapper = leftControls.querySelector('.ytp-time-wrapper');
-          const timeDisplay = leftControls.querySelector('.ytp-time-display');
-          if (timeWrapper && isElementVisible(timeWrapper)) {
-            const tr = timeWrapper.getBoundingClientRect();
-            addControlPill(timeWrapper, 'capsule', {
-              left: tr.left,
-              top: uniformCy - uniformH * 0.5,
-              width: tr.width,
-              height: uniformH,
-              borderRadius: uniformH * 0.5
-            });
-            if (timeDisplay && timeDisplay !== timeWrapper) {
-              if (!timeDisplay.querySelector('.ytp-chapter-container')) {
-                taggedKids.add(timeDisplay);
-              }
-            }
-          } else if (timeDisplay && isElementVisible(timeDisplay)) {
-            const tr = timeDisplay.getBoundingClientRect();
-            addControlPill(timeDisplay, 'capsule', {
-              left: tr.left,
-              top: uniformCy - uniformH * 0.5,
-              width: tr.width,
-              height: uniformH,
-              borderRadius: uniformH * 0.5
-            });
-          }
+          const volRect = child.getBoundingClientRect();
+          const muteRect = muteBtn && isElementVisible(muteBtn) ? muteBtn.getBoundingClientRect() : volRect;
+          const panelRect = volPanel ? volPanel.getBoundingClientRect() : null;
+          const isExpanded = panelRect && panelRect.width >= 4;
+
+          const muteCx = muteRect.left + muteRect.width * 0.5;
+          const pillLeft = muteCx - uniformH * 0.5;
+          const pillRight = isExpanded
+            ? Math.max(pillLeft + uniformH, volRect.right, panelRect.right + 10)
+            : pillLeft + uniformH;
+
+          addControlPill(child, 'capsule', {
+            left: pillLeft,
+            top: uniformCy - uniformH * 0.5,
+            width: pillRight - pillLeft,
+            height: uniformH,
+            borderRadius: uniformH * 0.5
+          });
+          return;
         }
-
-        // 4. Chapter pill — uniform height full capsule
-        if (t.chapter) {
-          const chapter = leftControls.querySelector('.ytp-chapter-container');
-          if (chapter && isElementVisible(chapter)) {
-            const titleEl = chapter.querySelector('.ytp-chapter-title-content');
-            const hasText = titleEl && titleEl.textContent && titleEl.textContent.trim().length > 0;
-            if (hasText) {
-              const btn = chapter.querySelector('.ytp-chapter-title') || chapter;
-              const cr = btn.getBoundingClientRect();
-              addControlPill(btn, 'capsule', {
-                left: cr.left,
+        if (cl.contains('ytp-time-display')) {
+          const timeWrapper = child.querySelector('.ytp-time-wrapper');
+          if (t.time) {
+            if (timeWrapper && isElementVisible(timeWrapper)) {
+              const tr = timeWrapper.getBoundingClientRect();
+              addControlPill(timeWrapper, 'capsule', {
+                left: tr.left,
                 top: uniformCy - uniformH * 0.5,
-                width: cr.width,
+                width: tr.width,
                 height: uniformH,
                 borderRadius: uniformH * 0.5
               });
-              if (btn !== chapter) taggedKids.add(chapter);
+              if (!child.querySelector('.ytp-chapter-container')) {
+                taggedKids.add(child);
+              }
+            } else {
+              const tr = child.getBoundingClientRect();
+              addControlPill(child, 'capsule', {
+                left: tr.left,
+                top: uniformCy - uniformH * 0.5,
+                width: tr.width,
+                height: uniformH,
+                borderRadius: uniformH * 0.5
+              });
             }
           }
+          if (t.chapter) {
+            const nestedChap = child.querySelector('.ytp-chapter-container');
+            if (nestedChap && isElementVisible(nestedChap)) {
+              const titleEl = nestedChap.querySelector('.ytp-chapter-title-content');
+              const hasText = titleEl && titleEl.textContent && titleEl.textContent.trim().length > 0;
+              if (hasText) {
+                const btn = nestedChap.querySelector('.ytp-chapter-title') || nestedChap;
+                const cr = btn.getBoundingClientRect();
+                addControlPill(btn, 'capsule', {
+                  left: cr.left,
+                  top: uniformCy - uniformH * 0.5,
+                  width: cr.width,
+                  height: uniformH,
+                  borderRadius: uniformH * 0.5
+                });
+                if (btn !== nestedChap) taggedKids.add(nestedChap);
+              }
+            }
+          }
+          return;
+        }
+        if (cl.contains('ytp-chapter-container')) {
+          if (!t.chapter) return;
+          const titleEl = child.querySelector('.ytp-chapter-title-content');
+          const hasText = titleEl && titleEl.textContent && titleEl.textContent.trim().length > 0;
+          if (hasText) {
+            const btn = child.querySelector('.ytp-chapter-title') || child;
+            const cr = btn.getBoundingClientRect();
+            addControlPill(btn, 'capsule', {
+              left: cr.left,
+              top: uniformCy - uniformH * 0.5,
+              width: cr.width,
+              height: uniformH,
+              borderRadius: uniformH * 0.5
+            });
+            if (btn !== child) taggedKids.add(child);
+          }
+          return;
+        }
+        if (allowRightGroups && (cl.contains('ytp-right-controls-left') || cl.contains('ytp-right-controls-right'))) {
+          if (t.rightControls) {
+            this.addRightGroupPill(child, uniformH, uniformCy, addControlPill, taggedKids);
+          }
+          return;
+        }
+        if (cl.contains('ytdm-composer')) {
+          if (t.rightControls) {
+            const cr = child.getBoundingClientRect();
+            addControlPill(child, 'capsule', {
+              left: cr.left,
+              top: uniformCy - uniformH * 0.5,
+              width: Math.max(uniformH, cr.width),
+              height: uniformH,
+              borderRadius: uniformH * 0.5
+            });
+          }
+          return;
+        }
+        if (t.rightControls) {
+          addControlPill(child, 'circle');
+        }
+      };
+
+      if (t.rightControls && rightControls && isElementVisible(rightControls)) {
+        if (rightMode === 'split') {
+          this.syncSplitSettingsButton();
+        } else {
+          this.syncSplitSettingsButton(true);
+        }
+      }
+
+      if (leftControls) {
+        for (const child of leftControls.children) {
+          collectBarChild(child, true);
         }
       }
 
       // 5. Right controls bar — exact same uniformH and capsule roundness
-      const rightControls = this.chromeControls.querySelector('.ytp-right-controls');
       if (t.rightControls && rightControls && isElementVisible(rightControls)) {
-        const mode = s.rightControlsMode || 'grouped';
-
-        if (mode === 'individual') {
-          const buttons = rightControls.querySelectorAll('.ytp-button, button');
-          taggedKids.add(rightControls);
-          const rcLeft = rightControls.querySelector('.ytp-right-controls-left');
-          const rcRight = rightControls.querySelector('.ytp-right-controls-right');
-          if (rcLeft) taggedKids.add(rcLeft);
-          if (rcRight) taggedKids.add(rcRight);
-
-          for (const btn of buttons) {
-            if (isElementVisible(btn)) {
-              addControlPill(btn, 'circle');
-            }
-          }
-        } else if (mode === 'split') {
-          const rcLeft = rightControls.querySelector(':scope > .ytp-right-controls-left');
-          const rcRight = rightControls.querySelector(':scope > .ytp-right-controls-right');
-
+        if (rightMode === 'split') {
+          const rcLeft = this.chromeControls.querySelector('.ytp-right-controls-left');
+          const rcRight = this.chromeControls.querySelector('.ytp-right-controls-right');
           if (rcLeft && rcRight && (isElementVisible(rcLeft) || isElementVisible(rcRight))) {
             taggedKids.add(rightControls);
             for (const child of rightControls.children) {
-              if (child === rcLeft || child === rcRight) continue;
-              if (isElementVisible(child)) addControlPill(child, 'circle');
-            }
-            if (isElementVisible(rcLeft)) {
-              this.addRightGroupPill(rcLeft, uniformH, uniformCy, addControlPill, taggedKids);
-            }
-            if (isElementVisible(rcRight)) {
-              this.addRightGroupPill(rcRight, uniformH, uniformCy, addControlPill, taggedKids);
+              collectBarChild(child, true);
             }
           } else {
             this.addGroupedRightControls(rightControls, uniformH, uniformCy, addControlPill, taggedKids);
@@ -1834,6 +3397,842 @@
       return pills;
     }
 
+    /* In Split-Group mode, place the Settings gear button directly between .ytp-right-controls-left
+       and .ytp-right-controls-right so it becomes its own standalone circular Liquid Glass button
+       with independent spring physics & Settings Liquid Morph origin (and restores cleanly on grouped/off). */
+    syncSplitSettingsButton(forceRestore = false) {
+      if (!this.chromeControls) return;
+      const rightControls = this.chromeControls.querySelector('.ytp-right-controls');
+      const leftControls = this.chromeControls.querySelector('.ytp-left-controls');
+      if (!rightControls) return;
+      const rcLeft = this.chromeControls.querySelector('.ytp-right-controls-left');
+      const rcRight = this.chromeControls.querySelector('.ytp-right-controls-right');
+      if (!rcLeft || !rcRight) return;
+
+      const wantSplit =
+        !forceRestore &&
+        !this.disposed &&
+        currentSettings.enabled &&
+        currentSettings.targets.rightControls &&
+        currentSettings.rightControlsMode === 'split';
+
+      const settingsBtn = this.chromeControls.querySelector('.ytp-settings-button');
+      if (!settingsBtn) return;
+
+      if (wantSplit) {
+        // Pull .ytp-settings-button out of .ytp-right-controls-left into standalone slot ONLY if still nested inside rcLeft
+        if (settingsBtn.parentElement === rcLeft) {
+          rcLeft.after(settingsBtn);
+        } else if (settingsBtn.parentElement !== rightControls && settingsBtn.parentElement !== leftControls) {
+          rcLeft.after(settingsBtn);
+        }
+      } else {
+        if (settingsBtn.parentElement !== rcLeft) {
+          rcLeft.appendChild(settingsBtn);
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // iPhone-Style Pull-to-Detach Layout Editor & Center <-> Bottom Play Docking
+    // -------------------------------------------------------------------------
+
+    getLayoutToken(blockEl) {
+      if (!blockEl || !blockEl.classList) return null;
+      const cl = blockEl.classList;
+      if (cl.contains('ytp-play-button')) return 'play';
+      if (cl.contains('ytp-prev-button')) return 'prev';
+      if (cl.contains('ytp-next-button')) return 'next';
+      if (cl.contains('ytp-volume-area')) return 'volume';
+      if (cl.contains('ytp-time-display')) return 'time';
+      if (cl.contains('ytp-chapter-container')) return 'chapter';
+      if (cl.contains('ytp-right-controls-left')) return 'rc-left';
+      if (cl.contains('ytp-right-controls-right')) return 'rc-right';
+      if (cl.contains('ytp-settings-button')) return 'settings';
+      if (blockEl.dataset && blockEl.dataset.ytLgToken) return blockEl.dataset.ytLgToken;
+      let key = '';
+      if (blockEl.id) {
+        key = `#${blockEl.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+      } else {
+        for (const cls of cl) {
+          if (cls && cls !== 'ytp-button' && !cls.startsWith('yt-lg-') && !cls.startsWith('ytp-')) {
+            key = `.${cls.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+            break;
+          }
+        }
+      }
+      if (!key) {
+        key = `u${this.nextExtTokenIdx++}`;
+      }
+      const token = `ext:${key.slice(0, 56)}`;
+      if (blockEl.dataset) blockEl.dataset.ytLgToken = token;
+      return token;
+    }
+
+    getBlockForPill(pillEl) {
+      if (!pillEl || !this.chromeControls) return null;
+      const leftControls = this.chromeControls.querySelector('.ytp-left-controls');
+      const rightControls = this.chromeControls.querySelector('.ytp-right-controls');
+      let cur = pillEl;
+      while (cur && cur !== this.chromeControls) {
+        if (cur.parentElement === leftControls || cur.parentElement === rightControls) {
+          return cur;
+        }
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+
+    getPillForBlock(blockEl) {
+      if (!blockEl) return null;
+      if (blockEl.getAttribute('data-yt-lg-pill') === '1') return blockEl;
+      if (blockEl.classList.contains('ytp-time-display')) {
+        const tw = blockEl.querySelector('.ytp-time-wrapper[data-yt-lg-pill="1"]');
+        if (tw) return tw;
+      }
+      if (blockEl.classList.contains('ytp-chapter-container')) {
+        const ct = blockEl.querySelector('.ytp-chapter-title[data-yt-lg-pill="1"]');
+        if (ct) return ct;
+      }
+      return blockEl;
+    }
+
+    snapshotRightGroupMetrics(rightControls) {
+      if (!rightControls) return;
+      const dynamicAllowed = (el) =>
+        el.classList.contains('ytp-subtitles-button') ||
+        el.classList.contains('ytp-autonav-toggle-button') ||
+        el.classList.contains('ytp-size-button') ||
+        el.classList.contains('ytp-remote-button') ||
+        el.classList.contains('ytp-fullscreen-button') ||
+        el.classList.contains('ytp-miniplayer-button') ||
+        el.classList.contains('ytdm-composer') ||
+        el.classList.contains('ytdm-toggle') ||
+        el.classList.contains('yt-lg-pin-btn') ||
+        Boolean(el.querySelector && el.querySelector('.ytp-autonav-toggle-button'));
+
+      for (const grpSel of [':scope > .ytp-right-controls-left', ':scope > .ytp-right-controls-right']) {
+        const grp = rightControls.querySelector(grpSel);
+        if (!grp) continue;
+        for (const ch of grp.children) {
+          const cs = window.getComputedStyle(ch);
+          if ((cs.display === 'none' || cs.visibility === 'hidden') && !dynamicAllowed(ch)) {
+            ch.setAttribute('data-yt-lg-native-hidden', '1');
+            continue;
+          }
+          const svg = ch.querySelector(':scope > svg');
+          if (svg) {
+            const sr = svg.getBoundingClientRect();
+            const svgCs = window.getComputedStyle(svg);
+            const padX = (Number.parseFloat(svgCs.paddingLeft) || 0) + (Number.parseFloat(svgCs.paddingRight) || 0);
+            const padY = (Number.parseFloat(svgCs.paddingTop) || 0) + (Number.parseFloat(svgCs.paddingBottom) || 0);
+            const cw = Math.round(sr.width - padX);
+            const chPx = Math.round(sr.height - padY);
+            if (cw >= 14 && chPx >= 14 && cw <= 40 && chPx <= 40) {
+              svg.style.setProperty('--yt-lg-svg-w', `${cw}px`);
+              svg.style.setProperty('--yt-lg-svg-h', `${chPx}px`);
+            }
+          }
+        }
+      }
+    }
+
+    captureNativeLayout() {
+      if (this.nativeLayout || !this.chromeControls) return;
+      const leftControls = this.chromeControls.querySelector('.ytp-left-controls');
+      const rightControls = this.chromeControls.querySelector('.ytp-right-controls');
+      if (!leftControls || !rightControls) return;
+      this.snapshotRightGroupMetrics(rightControls);
+      const leftOrder = [];
+      for (const ch of leftControls.children) {
+        const tok = this.getLayoutToken(ch);
+        if (tok) leftOrder.push(tok);
+      }
+      const rightOrder = [];
+      for (const ch of rightControls.children) {
+        const tok = this.getLayoutToken(ch);
+        if (tok) rightOrder.push(tok);
+      }
+      this.nativeLayout = { leftOrder, rightOrder };
+    }
+
+    buildTokenMap() {
+      const map = new Map();
+      if (!this.chromeControls) return map;
+      const leftControls = this.chromeControls.querySelector('.ytp-left-controls');
+      const rightControls = this.chromeControls.querySelector('.ytp-right-controls');
+      for (const container of [leftControls, rightControls]) {
+        if (!container) continue;
+        for (const ch of Array.from(container.children)) {
+          const tok = this.getLayoutToken(ch);
+          if (tok && !map.has(tok)) map.set(tok, ch);
+        }
+      }
+      return map;
+    }
+
+    captureCurrentLayout() {
+      if (!this.chromeControls) return { leftOrder: [], rightOrder: [] };
+      const leftControls = this.chromeControls.querySelector('.ytp-left-controls');
+      const rightControls = this.chromeControls.querySelector('.ytp-right-controls');
+      const leftOrder = [];
+      const rightOrder = [];
+      if (leftControls) {
+        for (const ch of leftControls.children) {
+          const tok = this.getLayoutToken(ch);
+          if (tok) leftOrder.push(tok);
+        }
+      }
+      if (rightControls) {
+        for (const ch of rightControls.children) {
+          const tok = this.getLayoutToken(ch);
+          if (tok) rightOrder.push(tok);
+        }
+      }
+      return sanitizeCustomLayout({ leftOrder, rightOrder });
+    }
+
+    snapshotAllBarPillRects() {
+      const rects = new Map();
+      if (!this.chromeControls) return rects;
+      const leftControls = this.chromeControls.querySelector('.ytp-left-controls');
+      const rightControls = this.chromeControls.querySelector('.ytp-right-controls');
+      for (const container of [leftControls, rightControls]) {
+        if (!container) continue;
+        for (const ch of container.children) {
+          const pillEl = this.getPillForBlock(ch);
+          if (pillEl && isElementVisible(pillEl)) {
+            const r = pillEl.getBoundingClientRect();
+            if (r.width >= 8 && r.height >= 8) {
+              rects.set(pillEl, { left: r.left, top: r.top });
+            }
+          }
+        }
+      }
+      return rects;
+    }
+
+    applyFlipSprings(oldRects, carriedPillEl = null, popNeighbors = true) {
+      for (const [pillEl, oldR] of oldRects.entries()) {
+        if (!pillEl || !pillEl.isConnected || !isElementVisible(pillEl)) continue;
+        const newR = pillEl.getBoundingClientRect();
+        const dx = oldR.left - newR.left;
+        const dy = oldR.top - newR.top;
+        if (Math.abs(dx) < 0.6 && Math.abs(dy) < 0.6) continue;
+        const sp = this.getOrCreateSpring(pillEl);
+        sp.tx += dx;
+        sp.ty += dy;
+        if (pillEl === carriedPillEl) {
+          sp.targetTx += dx;
+          sp.targetTy += dy;
+        } else {
+          sp.targetTx = 0;
+          sp.targetTy = 0;
+          sp.reordering = true;
+          if (popNeighbors) {
+            sp.vty -= 44;
+            sp.vel += 0.56;
+            sp.vrz += Math.sign(-dx || 1) * 28;
+          }
+        }
+      }
+    }
+
+    restoreNativeLayout(animateFlip = false) {
+      if (!this.nativeLayout || !this.chromeControls || this.isApplyingLayout) return;
+      const leftControls = this.chromeControls.querySelector('.ytp-left-controls');
+      const rightControls = this.chromeControls.querySelector('.ytp-right-controls');
+      if (!leftControls || !rightControls) return;
+      this.isApplyingLayout = true;
+      try {
+        const tokenMap = this.buildTokenMap();
+        let oldRects = null;
+        if (animateFlip) {
+          this.clearSpringTransforms();
+          oldRects = this.snapshotAllBarPillRects();
+        }
+        const applyListInOrder = (container, tokens) => {
+          let cursor = 0;
+          for (const tok of tokens) {
+            const el = tokenMap.get(tok);
+            if (!el) continue;
+            const ref = container.children[cursor] || null;
+            if (el !== ref) {
+              container.insertBefore(el, ref);
+            }
+            cursor += 1;
+          }
+        };
+        applyListInOrder(leftControls, this.nativeLayout.leftOrder);
+        applyListInOrder(rightControls, this.nativeLayout.rightOrder);
+        this.syncSplitSettingsButton(currentSettings.rightControlsMode !== 'split' || !currentSettings.enabled);
+        this.lastAppliedLayoutSig = '';
+        if (animateFlip && oldRects) {
+          this.applyFlipSprings(oldRects, null, true);
+          this.markDirty(48);
+          this.ensureLoop();
+        }
+      } finally {
+        if (this.controlsObserver) this.controlsObserver.takeRecords();
+        this.isApplyingLayout = false;
+      }
+    }
+
+    applyCustomLayout(animateFlip = false) {
+      if (!this.chromeControls || this.detachedDrag || this.isApplyingLayout) return;
+      const leftControls = this.chromeControls.querySelector('.ytp-left-controls');
+      const rightControls = this.chromeControls.querySelector('.ytp-right-controls');
+      if (!leftControls || !rightControls) return;
+
+      this.captureNativeLayout();
+      const layout = sanitizeCustomLayout(currentSettings.customLayout);
+      const isCustom = hasCustomLayout(layout);
+      const isSplit = currentSettings.rightControlsMode === 'split';
+      const sig = `${isSplit ? 'S' : 'G'}|${layout.leftOrder.join(',')}|${layout.rightOrder.join(',')}`;
+
+      if (!isCustom) {
+        if (this.lastAppliedLayoutSig) {
+          this.restoreNativeLayout(animateFlip);
+        }
+        return;
+      }
+
+      this.isApplyingLayout = true;
+      try {
+        const tokenMap = this.buildTokenMap();
+        const hasRcLeft = tokenMap.has('rc-left');
+        const managedChildToken = (tok) =>
+          hasRcLeft && (tok === 'ext:.ytdm-toggle' || tok === 'ext:.ytdm-composer' || tok === 'ext:.yt-lg-pin-btn');
+        const wantLeft = [];
+        const wantRight = [];
+        const rightOnlyTokens = new Set(['rc-left', 'rc-right', 'settings']);
+        for (const tok of layout.leftOrder) {
+          if (managedChildToken(tok) || !tokenMap.has(tok)) continue;
+          if (!isSplit && rightOnlyTokens.has(tok)) continue;
+          wantLeft.push(tok);
+        }
+        for (const tok of layout.rightOrder) {
+          if (managedChildToken(tok) || !tokenMap.has(tok)) continue;
+          if (!isSplit && !rightOnlyTokens.has(tok) && !tok.startsWith('ext:')) {
+            wantLeft.push(tok);
+            continue;
+          }
+          wantRight.push(tok);
+        }
+
+        // Check if DOM is ALREADY in exact target order BEFORE touching a single node!
+        const needsMove = (container, tokens) => {
+          for (let i = 0; i < tokens.length; i++) {
+            const el = tokenMap.get(tokens[i]);
+            if (el && container.children[i] !== el) return true;
+          }
+          return false;
+        };
+        if (!needsMove(leftControls, wantLeft) && !needsMove(rightControls, wantRight)) {
+          this.lastAppliedLayoutSig = sig;
+          return;
+        }
+
+        let oldRects = null;
+        if (animateFlip && this.lastAppliedLayoutSig !== '') {
+          this.clearSpringTransforms();
+          oldRects = this.snapshotAllBarPillRects();
+        }
+
+        const applyListInOrder = (container, tokens) => {
+          let cursor = 0;
+          for (const tok of tokens) {
+            const el = tokenMap.get(tok);
+            if (!el) continue;
+            const ref = container.children[cursor] || null;
+            if (el !== ref) {
+              container.insertBefore(el, ref);
+            }
+            cursor += 1;
+          }
+        };
+        applyListInOrder(leftControls, wantLeft);
+        applyListInOrder(rightControls, wantRight);
+        this.lastAppliedLayoutSig = sig;
+
+        if (animateFlip && oldRects) {
+          this.applyFlipSprings(oldRects, null, true);
+          this.markDirty(48);
+          this.ensureLoop();
+        }
+      } finally {
+        if (this.controlsObserver) this.controlsObserver.takeRecords();
+        this.isApplyingLayout = false;
+      }
+    }
+
+    isLayoutDraggablePill(pillEl) {
+      if (!pillEl || this.isMiniplayerActive()) return false;
+      if (pillEl.classList.contains('ytp-popup') || pillEl.classList.contains('ytp-contextmenu')) return false;
+      if (pillEl === this.centerPlayBtn) return currentSettings.playButtonPosition === 'center';
+      if (pillEl === this.centerBackBtn || pillEl === this.centerFwdBtn) return false;
+      const blockEl = this.getBlockForPill(pillEl);
+      if (!blockEl) return false;
+      // Danmaku composer/toggle & Pin stay unified inside rc-left capsule (never detach loose from rc-left!)
+      if (
+        blockEl.classList.contains('ytdm-composer') ||
+        blockEl.classList.contains('ytdm-toggle') ||
+        blockEl.classList.contains('yt-lg-pin-btn')
+      ) {
+        return false;
+      }
+      const rightControls = this.chromeControls && this.chromeControls.querySelector('.ytp-right-controls');
+      // In grouped right-controls mode, individual left pills are reorderable (right bar is a single locked group)
+      if (currentSettings.rightControlsMode !== 'split' && (pillEl === rightControls || blockEl.parentElement === rightControls)) {
+        return false;
+      }
+      return Boolean(this.getLayoutToken(blockEl));
+    }
+
+    ensureDockIndicator() {
+      if (this.dockIndicatorEl && this.dockIndicatorEl.isConnected) return this.dockIndicatorEl;
+      const el = document.createElement('div');
+      el.className = 'yt-lg-dock-indicator';
+      const lbl = document.createElement('div');
+      lbl.className = 'yt-lg-dock-label';
+      el.appendChild(lbl);
+      this.playerEl.appendChild(el);
+      this.dockIndicatorEl = el;
+      return el;
+    }
+
+    hideDockIndicator() {
+      if (this.dockIndicatorEl) {
+        this.dockIndicatorEl.classList.remove('is-visible', 'is-left-edge');
+      }
+    }
+
+    removeDockIndicator() {
+      if (this.dockIndicatorEl) {
+        this.dockIndicatorEl.remove();
+        this.dockIndicatorEl = null;
+      }
+    }
+
+    resetPartedLeftPills() {
+      if (!this.chromeControls) return;
+      const leftControls = this.chromeControls.querySelector('.ytp-left-controls');
+      if (!leftControls) return;
+      for (const ch of leftControls.children) {
+        const pillEl = this.getPillForBlock(ch);
+        const sp = pillEl ? this.pillSprings.get(pillEl) : null;
+        if (sp && sp.partedForCenterPlay) {
+          sp.partedForCenterPlay = false;
+          sp.targetTx = 0;
+          sp.reordering = true;
+        }
+      }
+    }
+
+    beginDetachedDrag(pillEl, sp, e) {
+      this.captureNativeLayout();
+      const isCenterPlay = pillEl === this.centerPlayBtn;
+      const blockEl = isCenterPlay ? null : this.getBlockForPill(pillEl);
+      const token = isCenterPlay ? 'play' : this.getLayoutToken(blockEl);
+      if (!token) return;
+
+      this.clearSpringTransforms();
+      const restRect = pillEl.getBoundingClientRect();
+      const restCx = restRect.left + restRect.width * 0.5;
+      const restCy = restRect.top + restRect.height * 0.5;
+      const maxOffX = Math.max(8, restRect.width * 0.36);
+      const maxOffY = Math.max(8, restRect.height * 0.36);
+      const grabOffsetX = Math.max(-maxOffX, Math.min(maxOffX, sp.startX - restCx));
+      const grabOffsetY = Math.max(-maxOffY, Math.min(maxOffY, sp.startY - restCy));
+
+      sp.detached = true;
+      sp.reordering = true;
+      sp.target = 1.09;
+      sp.vel += 2.6;
+      sp.targetSx = 0;
+      sp.targetSy = 0;
+      sp.targetPulse = 1.0;
+      sp.targetTx = (e.clientX - grabOffsetX) - restCx;
+      sp.targetTy = (e.clientY - grabOffsetY) - restCy;
+
+      pillEl.classList.add('yt-lg-dragging-pill');
+      this.playerEl.classList.add('yt-lg-is-reordering');
+      if (isCenterPlay) {
+        this.playerEl.classList.add('yt-lg-center-dragging');
+      }
+
+      this.detachedDrag = {
+        pillEl,
+        blockEl,
+        token,
+        isCenterPlay,
+        isBottomPlay: !isCenterPlay && token === 'play',
+        grabOffsetX,
+        grabOffsetY,
+        pointerX: e.clientX,
+        pointerY: e.clientY,
+        lastPointerX: e.clientX,
+        lastPointerY: e.clientY,
+        dockTarget: null,
+        bottomDropIndex: 0
+      };
+
+      this.updateDetachedReflow();
+      this.markDirty(48);
+      this.ensureLoop();
+    }
+
+    updateDetachedReflow() {
+      const drag = this.detachedDrag;
+      if (!drag || !this.chromeControls || !this.playerEl) return;
+      const playerBox = this.playerEl.getBoundingClientRect();
+      const leftControls = this.chromeControls.querySelector('.ytp-left-controls');
+      const rightControls = this.chromeControls.querySelector('.ytp-right-controls');
+      if (!leftControls || !rightControls) return;
+
+      const carriedCx = drag.pointerX - drag.grabOffsetX;
+      const carriedCy = drag.pointerY - drag.grabOffsetY;
+
+      // Case A: Carrying Center Play/Pause -> detect bottom-left dock zone & part bottom-left pills live!
+      if (drag.isCenterPlay) {
+        const inBottomZone =
+          carriedCy >= playerBox.bottom - 145 &&
+          carriedCx >= playerBox.left - 24 &&
+          carriedCx <= playerBox.right + 24;
+
+        if (!inBottomZone) {
+          if (drag.dockTarget) {
+            drag.dockTarget = null;
+            this.resetPartedLeftPills();
+            this.hideDockIndicator();
+          }
+          return;
+        }
+
+        const visibleLeft = [];
+        for (const ch of leftControls.children) {
+          if (ch.classList.contains('ytp-play-button')) continue;
+          const pEl = this.getPillForBlock(ch);
+          if (pEl && isElementVisible(pEl)) {
+            const r = pEl.getBoundingClientRect();
+            const sp = this.pillSprings.get(pEl);
+            const tx = sp ? sp.tx : 0;
+            visibleLeft.push({ block: ch, pill: pEl, restLeft: r.left - tx, restCx: (r.left - tx) + r.width * 0.5, width: r.width, height: r.height });
+          }
+        }
+
+        // Default to index 0 (bottom-left corner!) unless dragged further along the left control bar
+        let dropIdx = 0;
+        for (let i = 0; i < visibleLeft.length; i++) {
+          if (carriedCx > visibleLeft[i].restCx + 10) {
+            dropIdx = i + 1;
+          }
+        }
+        drag.dockTarget = 'bottom';
+        drag.bottomDropIndex = dropIdx;
+
+        const controlsRect = this.chromeControls.getBoundingClientRect();
+        const isBigMode = this.playerEl.classList.contains('ytp-big-mode') || controlsRect.height >= 56;
+        const slotSize = isBigMode ? 48 : 38;
+        const shiftPx = slotSize + 8;
+
+        for (let i = 0; i < visibleLeft.length; i++) {
+          const item = visibleLeft[i];
+          const wantTx = i >= dropIdx ? shiftPx : 0;
+          const nsp = this.getOrCreateSpring(item.pill);
+          if (nsp.targetTx !== wantTx || !nsp.partedForCenterPlay) {
+            if (nsp.targetTx !== wantTx) {
+              nsp.vty -= 32;
+              nsp.vel += 0.42;
+            }
+            nsp.targetTx = wantTx;
+            nsp.reordering = true;
+            nsp.partedForCenterPlay = true;
+          }
+        }
+
+        // Position clean circular dock slot indicator right inside the parted gap
+        const ind = this.ensureDockIndicator();
+        const leftRect = leftControls.getBoundingClientRect();
+        let slotViewportX = leftRect.left;
+        if (dropIdx > 0 && visibleLeft[dropIdx - 1]) {
+          const prev = visibleLeft[dropIdx - 1];
+          slotViewportX = prev.restLeft + prev.width + 6;
+        } else if (visibleLeft[0]) {
+          slotViewportX = visibleLeft[0].restLeft;
+        }
+        const slotViewportY = controlsRect.top + (controlsRect.height - slotSize) * 0.5;
+        ind.style.left = `${(slotViewportX - playerBox.left).toFixed(1)}px`;
+        ind.style.top = `${(slotViewportY - playerBox.top).toFixed(1)}px`;
+        ind.style.width = `${slotSize}px`;
+        ind.style.height = `${slotSize}px`;
+        ind.classList.toggle('is-left-edge', (slotViewportX - playerBox.left) < 130);
+        const lbl = ind.querySelector('.yt-lg-dock-label');
+        if (lbl) lbl.textContent = i18nT('dockBottomLabel');
+        ind.classList.add('is-visible');
+        return;
+      }
+
+      // Case B: Carrying Bottom Play button high up into Center Video -> offer instant dock back to Center!
+      if (drag.isBottomPlay && carriedCy < playerBox.top + playerBox.height * 0.64) {
+        drag.dockTarget = 'center';
+        const isBigMode = this.playerEl.classList.contains('ytp-big-mode');
+        const size = isBigMode ? 78 : 64;
+        const ind = this.ensureDockIndicator();
+        ind.style.left = `${((playerBox.width - size) * 0.5).toFixed(1)}px`;
+        ind.style.top = `${((playerBox.height - size) * 0.5).toFixed(1)}px`;
+        ind.style.width = `${size}px`;
+        ind.style.height = `${size}px`;
+        ind.classList.remove('is-left-edge');
+        const lbl = ind.querySelector('.yt-lg-dock-label');
+        if (lbl) lbl.textContent = i18nT('dockCenterLabel');
+        ind.classList.add('is-visible');
+        return;
+      }
+
+      if (drag.dockTarget) {
+        drag.dockTarget = null;
+        this.hideDockIndicator();
+      }
+
+      // Case C: Live iPhone Home Screen horizontal slot parting across bottom control bar!
+      const isSplit = currentSettings.rightControlsMode === 'split';
+      const curParent = drag.blockEl ? drag.blockEl.parentElement : null;
+      let targetContainer = curParent || leftControls;
+
+      if (isSplit) {
+        const lr = leftControls.getBoundingClientRect();
+        const rr = rightControls.getBoundingClientRect();
+        const splitMid = (lr.right + rr.left) * 0.5;
+        if (curParent === leftControls && carriedCx > splitMid + 18) {
+          targetContainer = rightControls;
+        } else if (curParent === rightControls && carriedCx < splitMid - 18) {
+          targetContainer = leftControls;
+        }
+      } else {
+        targetContainer = leftControls;
+      }
+
+      const siblings = [];
+      for (const ch of targetContainer.children) {
+        if (ch === drag.blockEl) continue;
+        if (ch.classList.contains('ytp-play-button') && this.playerEl.classList.contains('yt-lg-center-mode')) continue;
+        const pEl = this.getPillForBlock(ch);
+        if (!pEl || !isElementVisible(pEl)) continue;
+        const r = pEl.getBoundingClientRect();
+        if (r.width < 6 || r.height < 6) continue;
+        const sp = this.pillSprings.get(pEl);
+        const tx = sp ? sp.tx : 0;
+        const restCx = (r.left - tx) + r.width * 0.5;
+        siblings.push({ block: ch, restCx });
+      }
+
+      let insertBeforeNode = null;
+      for (let i = 0; i < siblings.length; i++) {
+        const sib = siblings[i];
+        // 10px hysteresis prevents rapid boundary jitter when hovering right on a pill midpoint
+        const curBefore = Boolean(
+          drag.blockEl &&
+          drag.blockEl.parentElement === targetContainer &&
+          (drag.blockEl.compareDocumentPosition(sib.block) & Node.DOCUMENT_POSITION_FOLLOWING)
+        );
+        const threshold = curBefore ? sib.restCx + 10 : sib.restCx - 10;
+        if (carriedCx < threshold) {
+          insertBeforeNode = sib.block;
+          break;
+        }
+      }
+
+      const alreadyThere =
+        drag.blockEl &&
+        drag.blockEl.parentElement === targetContainer &&
+        drag.blockEl.nextElementSibling === insertBeforeNode;
+
+      if (!alreadyThere && drag.blockEl) {
+        this.isApplyingLayout = true;
+        try {
+          this.clearSpringTransforms();
+          const oldRects = this.snapshotAllBarPillRects();
+          targetContainer.insertBefore(drag.blockEl, insertBeforeNode);
+          this.applyFlipSprings(oldRects, drag.pillEl, true);
+        } finally {
+          if (this.controlsObserver) this.controlsObserver.takeRecords();
+          this.isApplyingLayout = false;
+        }
+      }
+    }
+
+    finishDetachedDrag(e) {
+      const drag = this.detachedDrag;
+      if (!drag) return;
+      this.detachedDrag = null;
+      this.pressedPillEl = null;
+      this.suppressClickUntil = performance.now() + 360;
+
+      if (drag.pillEl && drag.pillEl.isConnected) {
+        drag.pillEl.classList.remove('yt-lg-dragging-pill');
+      }
+      this.playerEl.classList.remove('yt-lg-is-reordering', 'yt-lg-center-dragging');
+      this.hideDockIndicator();
+      this.resetPartedLeftPills();
+
+      const dropX = (e && typeof e.clientX === 'number') ? e.clientX : drag.pointerX;
+      const dropY = (e && typeof e.clientY === 'number') ? e.clientY : drag.pointerY;
+
+      // 1. Center Play/Pause dropped onto Bottom-Left Control Bar -> switch to 'bottom' & sync everywhere!
+      if (drag.isCenterPlay && drag.dockTarget === 'bottom') {
+        if (drag.pillEl) {
+          this.pillSprings.delete(drag.pillEl);
+          this.cancelPopupTransform(drag.pillEl);
+        }
+        const leftControls = this.chromeControls && this.chromeControls.querySelector('.ytp-left-controls');
+        const nativePlay = this.chromeControls && this.chromeControls.querySelector('.ytp-play-button');
+        if (leftControls && nativePlay) {
+          this.isApplyingLayout = true;
+          try {
+            const visibleNonPlay = [];
+            for (const ch of leftControls.children) {
+              if (ch === nativePlay) continue;
+              const pEl = this.getPillForBlock(ch);
+              if (pEl && isElementVisible(pEl)) visibleNonPlay.push(ch);
+            }
+            const refNode = visibleNonPlay[drag.bottomDropIndex] || null;
+            leftControls.insertBefore(nativePlay, refNode);
+          } finally {
+            if (this.controlsObserver) this.controlsObserver.takeRecords();
+            this.isApplyingLayout = false;
+          }
+        }
+        const nextLayout = this.captureCurrentLayout();
+        this.lastAppliedLayoutSig = `${currentSettings.rightControlsMode === 'split' ? 'S' : 'G'}|${nextLayout.leftOrder.join(',')}|${nextLayout.rightOrder.join(',')}`;
+        persistSettingsPatch({
+          playButtonPosition: 'bottom',
+          customLayout: nextLayout
+        });
+
+        // Seamless flying landing bounce from cursor into the newly docked bottom-left Play button!
+        if (nativePlay && nativePlay.isConnected) {
+          this.clearSpringTransforms();
+          const nr = nativePlay.getBoundingClientRect();
+          if (nr.width >= 8) {
+            const nsp = this.getOrCreateSpring(nativePlay);
+            nsp.tx = (dropX - drag.grabOffsetX) - (nr.left + nr.width * 0.5);
+            nsp.ty = (dropY - drag.grabOffsetY) - (nr.top + nr.height * 0.5);
+            nsp.targetTx = 0;
+            nsp.targetTy = 0;
+            nsp.scale = 1.24;
+            nsp.vel = -1.2;
+            nsp.target = 1.0;
+            nsp.reordering = true;
+            nsp.pulse = 0.85;
+            nsp.targetPulse = 0;
+          }
+        }
+        this.markDirty(64);
+        this.ensureLoop();
+        return;
+      }
+
+      // 2. Bottom Play button dragged high into Center Video -> switch back to 'center' & sync everywhere!
+      if (drag.isBottomPlay && drag.dockTarget === 'center') {
+        if (drag.pillEl) {
+          this.pillSprings.delete(drag.pillEl);
+          this.cancelPopupTransform(drag.pillEl);
+        }
+        const nextLayout = this.captureCurrentLayout();
+        this.lastAppliedLayoutSig = `${currentSettings.rightControlsMode === 'split' ? 'S' : 'G'}|${nextLayout.leftOrder.join(',')}|${nextLayout.rightOrder.join(',')}`;
+        persistSettingsPatch({
+          playButtonPosition: 'center',
+          customLayout: nextLayout
+        });
+        this.playerEl.classList.add('yt-lg-center-mode');
+        this.playerEl.classList.remove('yt-lg-center-hidden');
+        if (this.centerPlayBtn && this.centerPlayBtn.isConnected) {
+          const cr = this.centerPlayBtn.getBoundingClientRect();
+          if (cr.width >= 8) {
+            const csp = this.getOrCreateSpring(this.centerPlayBtn);
+            csp.tx = (dropX - drag.grabOffsetX) - (cr.left + cr.width * 0.5);
+            csp.ty = (dropY - drag.grabOffsetY) - (cr.top + cr.height * 0.5);
+            csp.targetTx = 0;
+            csp.targetTy = 0;
+            csp.scale = 0.82;
+            csp.vel = 2.4;
+            csp.target = 1.0;
+            csp.reordering = true;
+            csp.pulse = 0.9;
+            csp.targetPulse = 0;
+          }
+          for (const sideBtn of [this.centerBackBtn, this.centerFwdBtn]) {
+            if (!sideBtn) continue;
+            const side = sideBtn === this.centerBackBtn ? -1 : 1;
+            const ssp = this.getOrCreateSpring(sideBtn);
+            ssp.tx = -side * 34;
+            ssp.targetTx = 0;
+            ssp.scale = 0.72;
+            ssp.vel = 2.2;
+            ssp.target = 1.0;
+            ssp.reordering = true;
+          }
+        }
+        this.markDirty(64);
+        this.ensureLoop();
+        return;
+      }
+
+      // 3. Standard release: bounce detached pill elastically into its new slot & save customLayout!
+      const sp = this.pillSprings.get(drag.pillEl);
+      if (sp) {
+        sp.pressed = false;
+        sp.detached = false;
+        sp.reordering = true;
+        sp.target = 1.0;
+        sp.targetTx = 0;
+        sp.targetTy = 0;
+        sp.targetSx = 0;
+        sp.targetSy = 0;
+        sp.targetRx = 0;
+        sp.targetRy = 0;
+        sp.targetRz = 0;
+        sp.targetPulse = 0;
+        sp.vel += 1.4;
+      }
+
+      if (!drag.isCenterPlay) {
+        const nextLayout = this.captureCurrentLayout();
+        this.lastAppliedLayoutSig = `${currentSettings.rightControlsMode === 'split' ? 'S' : 'G'}|${nextLayout.leftOrder.join(',')}|${nextLayout.rightOrder.join(',')}`;
+        persistSettingsPatch({ customLayout: nextLayout });
+      }
+
+      this.markDirty(64);
+      this.ensureLoop();
+    }
+
+    cancelDetachedDrag() {
+      if (!this.detachedDrag) return;
+      const drag = this.detachedDrag;
+      this.detachedDrag = null;
+      this.pressedPillEl = null;
+      if (drag.pillEl && drag.pillEl.isConnected) {
+        drag.pillEl.classList.remove('yt-lg-dragging-pill');
+        const sp = this.pillSprings.get(drag.pillEl);
+        if (sp) {
+          sp.pressed = false;
+          sp.detached = false;
+          sp.reordering = true;
+          sp.target = 1.0;
+          sp.targetTx = 0;
+          sp.targetTy = 0;
+          sp.targetRx = 0;
+          sp.targetRy = 0;
+          sp.targetRz = 0;
+          sp.targetPulse = 0;
+        }
+      }
+      this.playerEl.classList.remove('yt-lg-is-reordering', 'yt-lg-center-dragging');
+      this.hideDockIndicator();
+      this.resetPartedLeftPills();
+    }
+
     addRightGroupPill(groupEl, uniformH, uniformCy, addControlPill, taggedKids) {
       const visibleBtns = [];
       for (const btn of groupEl.querySelectorAll('.ytp-button, button, a.ytp-button')) {
@@ -1850,7 +4249,7 @@
         const u = unionRects(btnRects);
         if (u) {
           left = Math.max(gr.left, u.left - 4);
-          right = Math.min(gr.right, u.left + u.width + 4);
+          right = Math.min(gr.right, u.left + u.width + 6);
         }
       }
       addControlPill(groupEl, 'capsule', {
@@ -1883,8 +4282,8 @@
         const btnRects = visibleBtns.map((b) => b.getBoundingClientRect());
         const united = unionRects(btnRects);
         if (united) {
-          left = Math.max(directRect.left, united.left - 4);
-          right = Math.min(directRect.right, united.left + united.width + 4);
+          left = Math.min(directRect.left, united.left - 8);
+          right = Math.max(directRect.right, united.left + united.width + 4);
         }
       }
 
@@ -1897,39 +4296,554 @@
       });
     }
 
+    syncPinnedTimeline(video) {
+      if (!video || !this.chromeBottom) return;
+      if (!this.isBottomPinned() || !this.playerEl.classList.contains('ytp-autohide')) {
+        this.lastPinnedSec = -1;
+        return;
+      }
+      const dur = video.duration;
+      if (!Number.isFinite(dur) || dur <= 0) return;
+      if (this.chromeBottom.querySelector('.ytp-time-display.ytp-live')) return;
+
+      const cur = Math.max(0, Math.min(dur, video.currentTime || 0));
+      const ratio = cur / dur;
+
+      // 1. Keep current playback time ticking live while YouTube autohides internally
+      const curSec = Math.floor(cur);
+      if (curSec !== this.lastPinnedSec) {
+        this.lastPinnedSec = curSec;
+        const timeEl = this.chromeBottom.querySelector('.ytp-time-current');
+        if (timeEl) {
+          const h = Math.floor(curSec / 3600);
+          const m = Math.floor((curSec % 3600) / 60);
+          const s = curSec % 60;
+          const formatted = h > 0
+            ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+            : `${m}:${String(s).padStart(2, '0')}`;
+          if (timeEl.textContent !== formatted) {
+            timeEl.textContent = formatted;
+          }
+        }
+      }
+
+      // 2. Keep scrubber knob, played progress (including multi-chapter segments), & buffered bar moving smoothly
+      const bar = this.chromeBottom.querySelector('.ytp-progress-bar');
+      if (!bar) return;
+      const barW = bar.offsetWidth;
+      if (barW <= 0) return;
+
+      const playX = ratio * barW;
+      const scrubber = this.chromeBottom.querySelector('.ytp-scrubber-container');
+      if (scrubber) {
+        scrubber.style.transform = `translateX(${playX.toFixed(2)}px)`;
+      }
+
+      let bufRatio = 0;
+      try {
+        const bf = video.buffered;
+        for (let i = 0; i < bf.length; i++) {
+          if (bf.start(i) <= cur + 0.5 && bf.end(i) >= cur) {
+            bufRatio = Math.max(bufRatio, Math.min(1, bf.end(i) / dur));
+          }
+        }
+      } catch (_err) { /* ignore */ }
+      const bufX = bufRatio * barW;
+
+      const chaps = bar.querySelectorAll('.ytp-chapter-hover-container');
+      if (chaps.length > 0) {
+        for (let i = 0; i < chaps.length; i++) {
+          const ch = chaps[i];
+          const cw = ch.offsetWidth;
+          if (cw <= 0) continue;
+          const cLeft = ch.offsetLeft;
+          const localPlay = Math.max(0, Math.min(1, (playX - cLeft) / cw));
+          const pp = ch.querySelector('.ytp-play-progress');
+          if (pp) pp.style.transform = `scaleX(${localPlay.toFixed(5)})`;
+          if (bufRatio > 0) {
+            const localBuf = Math.max(0, Math.min(1, (bufX - cLeft) / cw));
+            const lp = ch.querySelector('.ytp-load-progress');
+            if (lp) lp.style.transform = `scaleX(${localBuf.toFixed(5)})`;
+          }
+        }
+      } else {
+        const pp = bar.querySelector('.ytp-play-progress');
+        if (pp) pp.style.transform = `scaleX(${ratio.toFixed(5)})`;
+        if (bufRatio > 0) {
+          const lp = bar.querySelector('.ytp-load-progress');
+          if (lp) lp.style.transform = `scaleX(${bufRatio.toFixed(5)})`;
+        }
+      }
+    }
+
+    resetPinnedWatermark() {
+      if (this.wmEl && this.wmEl.isConnected) {
+        this.wmEl.style.removeProperty('transform');
+      }
+      this.wmEl = null;
+      this.wmLiftCur = 0;
+      this.lastControlsShiftY = 0;
+      this.fsResyncTimers = [];
+    }
+
+    /* Measure actual screen overlap between .iv-branding watermark and the pinned Liquid Glass bar
+       and lift .iv-branding directly via GPU translate3d so it ALWAYS sits cleanly 10px above the bar! */
+    syncPinnedWatermark(isMiniplayer, dt) {
+      let wm = this.wmEl;
+      if (!wm || !wm.isConnected) {
+        wm = this.playerEl ? this.playerEl.querySelector('.iv-branding') : null;
+        this.wmEl = wm;
+        this.wmLiftCur = 0;
+      }
+      if (!wm) return false;
+
+      const wantLift =
+        !isMiniplayer &&
+        this.isBottomPinned() &&
+        this.playerEl.classList.contains('ytp-autohide') &&
+        Boolean(this.chromeControls);
+
+      let targetLift = 0;
+      if (wantLift) {
+        const cr = this.chromeControls.getBoundingClientRect();
+        const wr = wm.getBoundingClientRect();
+        if (cr.height > 12 && wr.height > 4) {
+          const barTop = cr.top - (currentSettings.shapePaddingPx || 0);
+          // Reconstruct untransformed bottom edge without resetting transform mid-frame
+          const baseBottom = wr.bottom + this.wmLiftCur;
+          const desiredBottom = barTop - 10;
+          if (baseBottom > desiredBottom) {
+            targetLift = Math.ceil(baseBottom - desiredBottom);
+          }
+        }
+      }
+
+      if (Math.abs(targetLift - this.wmLiftCur) < 0.35) {
+        this.wmLiftCur = targetLift;
+        if (targetLift <= 0) {
+          if (wm.style.transform) wm.style.removeProperty('transform');
+        } else {
+          wm.style.setProperty('transform', `translate3d(0px, ${(-targetLift).toFixed(1)}px, 0px)`, 'important');
+        }
+        return false;
+      }
+
+      const k = 1 - Math.exp(-18 * Math.min(0.034, Math.max(0.001, dt || 0.016)));
+      this.wmLiftCur += (targetLift - this.wmLiftCur) * k;
+      if (this.wmLiftCur < 0.35 && targetLift === 0) {
+        this.wmLiftCur = 0;
+        wm.style.removeProperty('transform');
+        return false;
+      }
+      wm.style.setProperty('transform', `translate3d(0px, ${(-this.wmLiftCur).toFixed(1)}px, 0px)`, 'important');
+      return true;
+    }
+
+    isBottomPinned() {
+      return Boolean(
+        currentSettings.pinControlBar ||
+        this.detachedDrag ||
+        (this.playerEl && this.playerEl.classList.contains('ytdm-typing'))
+      );
+    }
+
+    ensurePinButton() {
+      if (this.disposed || !currentSettings.enabled || !this.chromeControls) return;
+      const rightControls = this.chromeControls.querySelector('.ytp-right-controls');
+      if (!rightControls) return;
+      // Search across all of chromeControls (using computed display, never transient offsetWidth!)
+      // so moving .ytp-right-controls-left to the left side NEVER duplicates Pin or splits Danmaku out of rc-left!
+      const rcLeft = this.chromeControls.querySelector('.ytp-right-controls-left');
+      const useRcLeft = Boolean(rcLeft && window.getComputedStyle(rcLeft).display !== 'none');
+      const host = useRcLeft ? rcLeft : rightControls;
+
+      // Deduplicate any stale .ytdm-toggle / .ytdm-composer / .yt-lg-pin-btn & heal them cleanly inside rc-left!
+      const allComposers = Array.from(this.chromeControls.querySelectorAll('.ytdm-composer'));
+      for (let i = 1; i < allComposers.length; i++) allComposers[i].remove();
+      const composerEl = allComposers[0] || null;
+
+      const allToggles = Array.from(this.chromeControls.querySelectorAll('.ytdm-toggle'));
+      for (let i = 1; i < allToggles.length; i++) allToggles[i].remove();
+      const toggleEl = allToggles[0] || null;
+
+      if (useRcLeft && (
+        (composerEl && composerEl.parentElement !== rcLeft) ||
+        (toggleEl && toggleEl.parentElement !== rcLeft)
+      )) {
+        const prevApplying = this.isApplyingLayout;
+        this.isApplyingLayout = true;
+        try {
+          if (composerEl && composerEl.parentElement !== rcLeft) {
+            rcLeft.prepend(composerEl);
+          }
+          if (toggleEl && toggleEl.parentElement !== rcLeft) {
+            if (composerEl && composerEl.parentElement === rcLeft) composerEl.after(toggleEl);
+            else rcLeft.prepend(toggleEl);
+          }
+        } finally {
+          if (this.controlsObserver) this.controlsObserver.takeRecords();
+          this.isApplyingLayout = prevApplying;
+        }
+      }
+
+      const allPins = Array.from(this.chromeControls.querySelectorAll('.yt-lg-pin-btn'));
+      let btn = allPins[0] || null;
+      for (let i = 1; i < allPins.length; i++) allPins[i].remove();
+      if (!btn) {
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ytp-button yt-lg-pin-btn';
+        btn.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+          '<path class="yt-lg-pin-head" d="M9 4.5h6l-1.2 4.8 2.7 2.5v1.4H7.5v-1.4l2.7-2.5L9 4.5z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>' +
+          '<path d="M12 13.2V20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
+          '</svg>';
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const next = !currentSettings.pinControlBar;
+          currentSettings = mergeSettings({ ...currentSettings, pinControlBar: next });
+          if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
+            try {
+              chrome.storage.sync.set({ [STORAGE_KEY]: currentSettings });
+            } catch (_err) { /* ignore */ }
+          }
+          for (const ctrl of controllers.values()) {
+            ctrl.syncEnabledState();
+            ctrl.markDirty(16);
+            ctrl.ensureLoop();
+          }
+        });
+
+        // Place neatly right after Danmaku's toggle/composer (or at the start of right controls)
+        const ytdmToggle = host.querySelector(':scope > .ytdm-toggle');
+        const ytdmComposer = host.querySelector(':scope > .ytdm-composer');
+        if (ytdmToggle) ytdmToggle.after(btn);
+        else if (ytdmComposer) ytdmComposer.after(btn);
+        else host.prepend(btn);
+      } else if (btn.parentElement !== host) {
+        const ytdmToggle = host.querySelector(':scope > .ytdm-toggle');
+        if (ytdmToggle) ytdmToggle.after(btn);
+        else host.prepend(btn);
+      }
+
+      this.pinBtn = btn;
+      const pinned = Boolean(currentSettings.pinControlBar);
+      btn.classList.toggle('is-pinned', pinned);
+      const label = i18nT(pinned ? 'pinBtnOn' : 'pinBtnOff');
+      btn.title = label;
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('aria-pressed', String(pinned));
+    }
+
+    destroyPinButton() {
+      if (this.pinBtn) {
+        this.cancelPopupTransform(this.pinBtn);
+        this.pinBtn.remove();
+        this.pinBtn = null;
+      }
+    }
+
+    collectShockwaveIcons() {
+      const icons = [];
+      const seen = new Set();
+      const add = (el) => {
+        if (!el || seen.has(el) || !isElementVisible(el)) return;
+        seen.add(el);
+        icons.push(el);
+      };
+      if (this.chromeControls) {
+        // Individual buttons inside right controls (Danmaku, Pin, Autoplay, CC, Settings, Theater, Cast, Fullscreen...)
+        const rightBtns = this.chromeControls.querySelectorAll('.ytp-right-controls .ytp-button, .ytp-right-controls button, .ytp-right-controls a.ytp-button');
+        for (const btn of rightBtns) {
+          if (btn.classList.contains('ytdm-composer') || btn.closest('.ytdm-composer')) continue;
+          add(btn);
+        }
+        // Individual icon/content nodes inside left controls (child glyphs/labels so they never collide with parent pill springs!)
+        const leftSel = [
+          '.ytp-left-controls > .ytp-play-button svg',
+          '.ytp-left-controls > .ytp-prev-button svg',
+          '.ytp-left-controls > .ytp-next-button svg',
+          '.ytp-left-controls .ytp-mute-button svg',
+          '.ytp-left-controls .ytp-time-contents',
+          '.ytp-left-controls .ytp-chapter-title-content'
+        ].join(',');
+        for (const el of this.chromeControls.querySelectorAll(leftSel)) {
+          add(el);
+        }
+      }
+      // Center overlay button SVG glyphs
+      for (const cBtn of [this.centerBackBtn, this.centerPlayBtn, this.centerFwdBtn]) {
+        if (cBtn && isElementVisible(cBtn)) {
+          const svg = cBtn.querySelector('svg');
+          if (svg) add(svg);
+        }
+      }
+      return icons;
+    }
+
+    stepIconShockwaves(activeRipple, dt) {
+      if (activeRipple && this.danmakuRipple && this.danmakuRipple.icons) {
+        const hitIcons = this.danmakuRipple.hitIcons;
+        const maxR = Math.max(1, this.danmakuRipple.maxRadius * 1.15);
+        for (const el of this.danmakuRipple.icons) {
+          if (!el || !el.isConnected || hitIcons.has(el)) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width < 4 || r.height < 4) continue;
+          const cx = r.left + r.width * 0.5;
+          const cy = r.top + r.height * 0.5;
+          const dx = cx - activeRipple.x;
+          const dy = cy - activeRipple.y;
+          const dist = Math.hypot(dx, dy);
+          if (activeRipple.radius < dist - 14) continue;
+
+          hitIcons.add(el);
+          let w = this.iconWaves.get(el);
+          if (!w) {
+            w = { tx: 0, vtx: 0, ty: 0, vty: 0, sc: 1, vsc: 0, rz: 0, vrz: 0 };
+            this.iconWaves.set(el, w);
+          }
+          const nx = dist > 1 ? dx / dist : 1;
+          const ny = dist > 1 ? dy / dist : -0.6;
+          const att = Math.max(0.58, 1.0 - dist / maxR);
+          // Strong, juicy outward shockwave shove + upward hop + elastic pop & tilt per icon!
+          w.vtx += nx * 390 * att;
+          w.vty += (ny * 85 - 155) * att;
+          w.vsc += 5.4 * att;
+          w.vrz += nx * 240 * att;
+        }
+      }
+
+      if (this.iconWaves.size === 0) return false;
+      let anyActive = false;
+      const K = 265;
+      const D = 10.6;
+      for (const [el, w] of Array.from(this.iconWaves.entries())) {
+        if (!el || !el.isConnected) {
+          this.iconWaves.delete(el);
+          continue;
+        }
+        w.vtx += (-K * w.tx - D * w.vtx) * dt;
+        w.tx = Math.max(-28, Math.min(28, w.tx + w.vtx * dt));
+        w.vty += (-K * w.ty - D * w.vty) * dt;
+        w.ty = Math.max(-24, Math.min(14, w.ty + w.vty * dt));
+        w.vsc += (-K * (w.sc - 1.0) - D * w.vsc) * dt;
+        w.sc = Math.max(0.78, Math.min(1.52, w.sc + w.vsc * dt));
+        w.vrz += (-K * w.rz - D * w.vrz) * dt;
+        w.rz = Math.max(-26, Math.min(26, w.rz + w.vrz * dt));
+
+        const settled =
+          Math.abs(w.tx) < 0.06 && Math.abs(w.vtx) < 0.25 &&
+          Math.abs(w.ty) < 0.06 && Math.abs(w.vty) < 0.25 &&
+          Math.abs(w.sc - 1.0) < 0.001 && Math.abs(w.vsc) < 0.005 &&
+          Math.abs(w.rz) < 0.05 && Math.abs(w.vrz) < 0.25;
+
+        if (settled) {
+          this.cancelPopupTransform(el);
+          this.iconWaves.delete(el);
+        } else {
+          const tr = `translate3d(${w.tx.toFixed(2)}px, ${w.ty.toFixed(2)}px, 0) rotate(${w.rz.toFixed(2)}deg) scale(${w.sc.toFixed(4)})`;
+          this.setPopupTransform(el, tr, '50% 50%');
+          anyActive = true;
+        }
+      }
+      return anyActive;
+    }
+
     beginControlsExit() {
-      if (this.disposed || !currentSettings.enabled) return;
+      if (this.disposed || !currentSettings.enabled || this.isBottomPinned()) return;
       if (this.playerEl.classList.contains('unstarted-mode') || this.playerEl.classList.contains('ad-showing')) return;
+      if (this.controlsVis <= 0.015 && !this.wasControlsHidden) {
+        this.controlsVis = 1.0;
+      }
       this.controlsExit = {
         startMs: performance.now(),
-        duration: 300
+        targetsAssigned: false,
+        fromRest: this.controlsVis > 0.92
       };
-      this.playerEl.style.setProperty('--yt-lg-exit-opacity', '1');
+      this.controlsDirPending = 'out';
+      this.playerEl.classList.remove('yt-lg-controls-entering');
       this.playerEl.classList.add('yt-lg-controls-exiting');
-      this.markDirty(30);
+      this.playerEl.style.setProperty('--yt-lg-exit-opacity', this.controlsVis.toFixed(3));
+      this.markDirty(48);
+    }
+
+    /* Non-linear mid-air reversal: keeps EVERY pill's live position & velocity and curves smoothly back home! */
+    interruptControlsExit() {
+      this.controlsExit = null;
+      this.wasControlsHidden = false;
+      this.controlsDirPending = 'in';
+      this.playerEl.classList.remove('yt-lg-controls-exiting');
+      if (this.controlsVis < 0.995) {
+        this.playerEl.classList.add('yt-lg-controls-entering');
+        this.playerEl.style.setProperty('--yt-lg-exit-opacity', this.controlsVis.toFixed(3));
+      } else {
+        this.playerEl.classList.remove('yt-lg-controls-entering');
+        this.playerEl.style.removeProperty('--yt-lg-exit-opacity');
+      }
+      // Flip every active exiting spring target straight back home while preserving its live momentum!
+      for (const sp of this.pillSprings.values()) {
+        if (!sp || sp.pressed || sp.popIn) continue;
+        sp.exiting = false;
+        sp.unlock = true;
+        sp.delay = 0;
+        sp.target = 1.0;
+        sp.targetTx = 0;
+        sp.targetTy = 0;
+        sp.targetSx = 0;
+        sp.targetSy = 0;
+      }
+      this.markDirty(60);
     }
 
     finishControlsExit(forReopen = false) {
-      if (!this.controlsExit && !this.playerEl.classList.contains('yt-lg-controls-exiting')) return;
-      this.controlsExit = null;
-      this.playerEl.classList.remove('yt-lg-controls-exiting');
-      this.playerEl.style.removeProperty('--yt-lg-exit-opacity');
-      if (!forReopen) {
-        this.wasControlsHidden = true;
-        for (const el of Array.from(this.exitTransformedEls)) {
-          this.cancelPopupTransform(el);
-        }
-        this.exitTransformedEls.clear();
-        this.clearSpringTransforms();
-        this.pillSprings.clear();
-        if (this.renderer) this.renderer.clear();
-        if (this.centerRenderer) this.centerRenderer.clear();
+      if (forReopen) {
+        this.interruptControlsExit();
+        return;
       }
+      if (!this.controlsExit && !this.playerEl.classList.contains('yt-lg-controls-exiting') && !this.playerEl.classList.contains('yt-lg-controls-entering')) return;
+      this.controlsExit = null;
+      this.controlsDirPending = null;
+      this.controlsVis = 0;
+      this.playerEl.classList.remove('yt-lg-controls-exiting', 'yt-lg-controls-entering');
+      this.playerEl.style.removeProperty('--yt-lg-exit-opacity');
+      this.wasControlsHidden = true;
+      for (const el of Array.from(this.exitTransformedEls)) {
+        this.cancelPopupTransform(el);
+      }
+      this.exitTransformedEls.clear();
+      this.clearSpringTransforms();
+      this.pillSprings.clear();
+      if (this.renderer && !this.playerEl.classList.contains('yt-lg-has-captions')) {
+        this.renderer.clear();
+        this.lastGeometrySig = '';
+      }
+      // Immediately enter zero-CPU / zero-GPU Deep Sleep once controls finish hiding (if no popups or liquid subtitles)!
+      if (
+        !this.wasSettingsOpen &&
+        !this.wasContextOpen &&
+        !this.closingSettings &&
+        !this.playerEl.classList.contains('yt-lg-has-captions')
+      ) {
+        this.enterSleep();
+      }
+    }
+
+    stopVideoFrameLoop() {
+      if (this.videoFrameCbId !== null && this.boundVideo && typeof this.boundVideo.cancelVideoFrameCallback === 'function') {
+        try { this.boundVideo.cancelVideoFrameCallback(this.videoFrameCbId); } catch (_err) { /* ignore */ }
+      }
+      this.videoFrameCbId = null;
+    }
+
+    isVideoSyncLocked() {
+      if (currentSettings.renderSyncMode !== 'video') return false;
+      const v = this.boundVideo;
+      if (!v || v.paused || v.ended || v.readyState < 2 || typeof v.requestVideoFrameCallback !== 'function') {
+        return false;
+      }
+      const hasCriticalGesture = Boolean(
+        this.pressedPillEl ||
+        this.detachedDrag ||
+        this.closingSettings ||
+        this.settingsLiquidMorph ||
+        this.controlsExit ||
+        this.controlsVis < 0.994 ||
+        this.danmakuRipple ||
+        this.wasSettingsOpen ||
+        this.wasContextOpen
+      );
+      return !hasCriticalGesture;
+    }
+
+    startVideoFrameLoop() {
+      const video = this.boundVideo;
+      if (
+        this.disposed ||
+        this.isSleeping ||
+        !currentSettings.enabled ||
+        !video ||
+        this.videoFrameCbId !== null ||
+        typeof video.requestVideoFrameCallback !== 'function'
+      ) {
+        return;
+      }
+      const onVideoFrame = () => {
+        this.videoFrameCbId = null;
+        if (this.disposed || this.boundVideo !== video || this.isSleeping || !currentSettings.enabled) return;
+        if (document.hidden) {
+          this.enterSleep();
+          return;
+        }
+        this.videoFrameId += 1;
+        const mightBeVisible =
+          !this.playerEl.classList.contains('ytp-autohide') ||
+          this.isBottomPinned() ||
+          this.playerEl.classList.contains('yt-lg-has-captions') ||
+          !this.wasControlsHidden ||
+          this.wasSettingsOpen ||
+          this.wasContextOpen ||
+          Boolean(this.closingSettings) ||
+          Boolean(this.controlsExit);
+        if (!mightBeVisible) {
+          this.enterSleep();
+          return;
+        }
+        // Zero-latency direct render on the exact decoded video V-Sync frame (cancels redundant queued rAF!)
+        if (this.rafId !== null) {
+          window.cancelAnimationFrame(this.rafId);
+          this.rafId = null;
+        }
+        this.renderFrame(false);
+        if (!this.disposed && this.boundVideo === video && !this.isSleeping && currentSettings.enabled) {
+          this.videoFrameCbId = video.requestVideoFrameCallback(onVideoFrame);
+        }
+      };
+      this.videoFrameCbId = video.requestVideoFrameCallback(onVideoFrame);
+    }
+
+    enterSleep() {
+      if (this.disposed) return;
+      this.isSleeping = true;
+      this.layoutDirty = true;
+      this.cachedSnapshot = null;
+      this.dirtyFrames = 0;
+      this.stopLoop();
+      this.stopVideoFrameLoop();
+      this.clearSpringTransforms();
+      this.pillSprings.clear();
+      this.pointer.targetActive = 0;
+      this.pointer.active = 0;
+      if (this.tooltipTilt.wasVisible && this.tooltipTilt.el) {
+        this.cancelPopupTransform(this.tooltipTilt.el);
+        this.tooltipTilt.wasVisible = false;
+      }
+      if (this.lastGeometrySig && this.renderer) {
+        this.renderer.clear();
+        this.lastGeometrySig = '';
+      }
+      // Hide WebGL canvas completely so Chrome removes the compositor layer & restores hardware video overlay!
+      if (this.canvas && this.canvas.style.display !== 'none') {
+        this.canvas.style.display = 'none';
+      }
+      if (this.popupCanvas) this.popupCanvas.classList.remove('yt-lg-visible');
+      if (this.contextCanvas) this.contextCanvas.classList.remove('yt-lg-visible');
+    }
+
+    wakeFromSleep() {
+      if (!this.isSleeping || this.disposed || !currentSettings.enabled) return;
+      this.isSleeping = false;
+      if (this.canvas && this.canvas.style.display !== 'block') {
+        this.canvas.style.display = 'block';
+      }
+      this.videoFrameId += 1;
+      this.startVideoFrameLoop();
     }
 
     isControlsHidden(isMiniplayer) {
       if (document.hidden) return true;
       if (this.controlsExit) return false;
+      if (!isMiniplayer && this.isBottomPinned()) return false;
       if (isMiniplayer) {
         const pr = this.playerEl.getBoundingClientRect();
         if (pr.width < 160 || pr.height < 90) return true;
@@ -1954,23 +4868,226 @@
     ensureVideoBinding(video) {
       if (this.boundVideo === video) return;
       const evts = ['play', 'pause', 'playing', 'ended', 'seeked', 'loadeddata', 'timeupdate'];
-      if (this.boundVideo && this.onVideoEvent) {
-        for (const ev of evts) {
-          this.boundVideo.removeEventListener(ev, this.onVideoEvent);
+      if (this.boundVideo) {
+        if (this.videoFrameCbId !== null && typeof this.boundVideo.cancelVideoFrameCallback === 'function') {
+          try { this.boundVideo.cancelVideoFrameCallback(this.videoFrameCbId); } catch (_err) { /* ignore */ }
+        }
+        this.videoFrameCbId = null;
+        if (this.onVideoEvent) {
+          for (const ev of evts) {
+            this.boundVideo.removeEventListener(ev, this.onVideoEvent);
+          }
         }
       }
       this.boundVideo = video;
+      this.videoFrameId += 1;
+      this.lastRenderedVideoFrameId = -1;
       if (!video) return;
 
-      this.onVideoEvent = () => {
+      const hasRvfc = typeof video.requestVideoFrameCallback === 'function';
+      this.onVideoEvent = (ev) => {
+        // Stay completely asleep (0 CPU / 0 GPU) while controls, popups, & liquid subtitles are hidden!
+        if (this.isSleeping) return;
+        // When rVFC is active, ignore noisy 4Hz timeupdate events to avoid unnecessary redraw wakes
+        if (hasRvfc && ev && ev.type === 'timeupdate') return;
+        this.videoFrameId += 1;
         this.updateCenterPlayIcon(video);
-        this.markDirty(4);
+        this.markDirty(3);
         this.ensureLoop();
       };
       for (const ev of evts) {
         video.addEventListener(ev, this.onVideoEvent, { passive: true });
       }
+
+      if (hasRvfc) {
+        this.startVideoFrameLoop();
+      }
+
       this.updateCenterPlayIcon(video);
+    }
+
+    stepVolumeMorph(volPill, dt) {
+      const vm = this.volMorph;
+      if (!volPill || !volPill.el) {
+        vm.initialized = false;
+        vm.el = null;
+        return null;
+      }
+      const left = volPill.left;
+      const right = volPill.left + volPill.width;
+      if (!vm.initialized || vm.el !== volPill.el) {
+        vm.initialized = true;
+        vm.el = volPill.el;
+        vm.lastLeft = left;
+        vm.lastRight = right;
+        vm.tx = vm.vtx = vm.sx = vm.vsx = vm.sy = vm.vsy = 0;
+        return null;
+      }
+      const stepL = left - vm.lastLeft;
+      const stepR = right - vm.lastRight;
+      vm.lastLeft = left;
+      vm.lastRight = right;
+      const growW = stepR - stepL;
+      if (Math.abs(growW) > 0.15 && Math.abs(growW) < 220) {
+        const g = 14 * Math.tanh(growW / 14);
+        vm.vtx += g * 4.4;
+        vm.vsx += (g / Math.max(42, volPill.width)) * 4.2;
+        vm.vsy -= (g / Math.max(42, volPill.width)) * 1.5;
+      }
+      const K = 290;
+      const D = 15.2;
+      vm.vtx += (-K * vm.tx - D * vm.vtx) * dt;
+      vm.tx = Math.max(-14, Math.min(14, vm.tx + vm.vtx * dt));
+      vm.vsx += (-K * vm.sx - D * vm.vsx) * dt;
+      vm.sx = Math.max(-0.12, Math.min(0.14, vm.sx + vm.vsx * dt));
+      vm.vsy += (-K * vm.sy - D * vm.vsy) * dt;
+      vm.sy = Math.max(-0.08, Math.min(0.08, vm.sy + vm.vsy * dt));
+
+      const active =
+        Math.abs(vm.tx) > 0.06 || Math.abs(vm.vtx) > 0.3 ||
+        Math.abs(vm.sx) > 0.0008 || Math.abs(vm.vsx) > 0.004 ||
+        Math.abs(vm.sy) > 0.0008 || Math.abs(vm.vsy) > 0.004;
+      if (!active) {
+        vm.tx = vm.vtx = vm.sx = vm.vsx = vm.sy = vm.vsy = 0;
+        return null;
+      }
+      return {
+        tx: vm.tx,
+        ty: 0,
+        sX: 1.0 + vm.sx,
+        sY: 1.0 + vm.sy
+      };
+    }
+
+    stepTooltipTilt(dt) {
+      const tt = this.tooltipTilt;
+      const tip = this.playerEl.querySelector('.ytp-tooltip.ytp-preview');
+      const visible = Boolean(
+        tip &&
+        tip.style.display !== 'none' &&
+        tip.offsetWidth > 20 &&
+        tip.offsetHeight > 20 &&
+        window.getComputedStyle(tip).display !== 'none'
+      );
+      if (!visible) {
+        if (tt.wasVisible && tt.el) {
+          this.cancelPopupTransform(tt.el);
+        }
+        tt.wasVisible = false;
+        tt.el = null;
+        tt.rz = tt.vrz = tt.ry = tt.vry = tt.vsc = 0;
+        tt.sc = 1;
+        return false;
+      }
+
+      const rec = this.popupAnims.get(tip);
+      if (rec) rec.effect.setKeyframes([]);
+      const r = tip.getBoundingClientRect();
+
+      if (!tt.wasVisible || tt.el !== tip) {
+        tt.wasVisible = true;
+        tt.el = tip;
+        tt.lastLeft = r.left;
+        tt.rz = 0;
+        tt.vrz = 0;
+        tt.ry = 0;
+        tt.vry = 0;
+        tt.sc = 0.88;
+        tt.vsc = 2.6;
+      } else {
+        const dx = r.left - tt.lastLeft;
+        tt.lastLeft = r.left;
+        if (Math.abs(dx) > 0.25 && Math.abs(dx) < 360) {
+          const cap = 16 * Math.tanh(dx / 16);
+          tt.vrz += cap * 2.2;
+          tt.vry += -cap * 3.4;
+        }
+      }
+
+      const K = 260;
+      const D = 15.8;
+      tt.vrz += (-K * tt.rz - D * tt.vrz) * dt;
+      tt.rz = Math.max(-7.5, Math.min(7.5, tt.rz + tt.vrz * dt));
+      tt.vry += (-K * tt.ry - D * tt.vry) * dt;
+      tt.ry = Math.max(-14, Math.min(14, tt.ry + tt.vry * dt));
+      tt.vsc += (-K * (tt.sc - 1.0) - D * tt.vsc) * dt;
+      tt.sc = Math.max(0.84, Math.min(1.08, tt.sc + tt.vsc * dt));
+
+      const active =
+        Math.abs(tt.rz) > 0.04 || Math.abs(tt.vrz) > 0.2 ||
+        Math.abs(tt.ry) > 0.05 || Math.abs(tt.vry) > 0.25 ||
+        Math.abs(tt.sc - 1.0) > 0.001 || Math.abs(tt.vsc) > 0.005;
+
+      if (active) {
+        const tr = `perspective(680px) rotateY(${tt.ry.toFixed(2)}deg) rotateZ(${tt.rz.toFixed(2)}deg) scale(${tt.sc.toFixed(4)})`;
+        this.setPopupTransform(tip, tr, '50% 100%');
+        return true;
+      }
+      this.cancelPopupTransform(tip);
+      return false;
+    }
+
+    collectFullscreenTopPills() {
+      const isFs =
+        this.playerEl.classList.contains('ytp-fullscreen') ||
+        document.fullscreenElement === this.playerEl;
+      if (!isFs) return [];
+      const topBar = this.playerEl.querySelector('.ytp-chrome-top');
+      if (!topBar || !isElementVisible(topBar)) return [];
+
+      const topPills = [];
+      const pad = currentSettings.shapePaddingPx;
+
+      // 1. Video Title + Channel Avatar capsule (top-left)
+      const titleEl = topBar.querySelector('.ytp-title');
+      if (titleEl && isElementVisible(titleEl)) {
+        const parts = [];
+        for (const sel of ['.ytp-title-channel-logo', '.ytp-title-text', '.ytp-title-link']) {
+          const node = titleEl.querySelector(sel);
+          if (node && isElementVisible(node)) parts.push(node.getBoundingClientRect());
+        }
+        const u = unionRects(parts.length > 0 ? parts : [titleEl.getBoundingClientRect()]);
+        if (u && u.width >= 36 && u.height >= 16) {
+          const w = Math.max(44, u.width + 20 + pad * 2);
+          const h = Math.min(54, Math.max(38, u.height + 12 + pad * 2));
+          const cy = u.top + u.height * 0.5;
+          topPills.push({
+            el: titleEl,
+            isTopBar: true,
+            left: u.left - 10 - pad,
+            top: cy - h * 0.5,
+            width: w,
+            height: h,
+            borderRadius: Math.min(h * 0.5, 24)
+          });
+        }
+      }
+
+      // 2. Top-right buttons capsule (Watch Later, Share, etc.)
+      const topBtnsWrap = topBar.querySelector('.ytp-chrome-top-buttons');
+      if (topBtnsWrap && isElementVisible(topBtnsWrap)) {
+        const rects = [];
+        for (const btn of topBtnsWrap.querySelectorAll('.ytp-button, button, a.ytp-button')) {
+          if (isElementVisible(btn)) rects.push(btn.getBoundingClientRect());
+        }
+        const u = unionRects(rects);
+        if (u && u.width >= 24 && u.height >= 16) {
+          const h = Math.min(54, Math.max(40, u.height + 6 + pad * 2));
+          const w = Math.max(h, u.width + 16 + pad * 2);
+          const cy = u.top + u.height * 0.5;
+          topPills.push({
+            el: topBtnsWrap,
+            isTopBar: true,
+            left: u.left - 8 - pad,
+            top: cy - h * 0.5,
+            width: w,
+            height: h,
+            borderRadius: h * 0.5
+          });
+        }
+      }
+
+      return topPills;
     }
 
     ensureLoop() {
@@ -2023,9 +5140,9 @@
           rx: 0, vrx: 0, targetRx: 0,
           ry: 0, vry: 0, targetRy: 0,
           rz: 0, vrz: 0, targetRz: 0,
-          startX: 0, startY: 0, dragDist: 0, canDrag: true,
+          startX: 0, startY: 0, dragDist: 0, canDrag: true, layoutDraggable: false,
           glowX: NaN, glowY: NaN, targetGlowX: NaN, targetGlowY: NaN,
-          popIn: false, unlock: false, delay: 0,
+          popIn: false, unlock: false, detached: false, reordering: false, partedForCenterPlay: false, delay: 0,
           pressed: false, pulse: 0, targetPulse: 0
         };
         this.pillSprings.set(el, sp);
@@ -2091,6 +5208,15 @@
         } else {
           this.morphedSettingsEl.style.transform = '';
           this.morphedSettingsEl.style.transformOrigin = '';
+        }
+      }
+      if (this.iconWaves.size > 0) {
+        for (const el of this.iconWaves.keys()) {
+          if (el && el.isConnected) {
+            const rec = this.popupAnims.get(el);
+            if (rec) rec.effect.setKeyframes([]);
+            else el.style.transform = '';
+          }
         }
       }
       if (this.exitTransformedEls.size > 0) {
@@ -2266,14 +5392,15 @@
           activeAnim = true;
           continue;
         }
-        // Tight tracking spring while held; smooth sheet/unlock spring on launch; lively bounce on release
-        const k = sp.pressed ? 520 : (sp.popIn ? 275 : (sp.unlock ? 255 : 350));
-        const d = sp.pressed ? 38.0 : (sp.popIn ? 16.5 : (sp.unlock ? 16.2 : 15.5));
-        const minScale = sp.popIn ? 0.68 : 0.82;
-        const maxScale = sp.unlock ? 1.55 : 1.22;
-        const maxTx = sp.unlock ? 140 : 28;
-        const minTy = sp.popIn ? -54 : (sp.unlock ? -40 : -24);
-        const maxTy = sp.popIn ? 320 : (sp.unlock ? 140 : 24);
+        // Tight tracking spring while held/detached; playful bouncy spring for iPhone-style layout reflow!
+        const k = sp.detached ? 580 : (sp.pressed ? 520 : (sp.reordering ? 285 : (sp.exiting ? 210 : (sp.popIn ? 275 : (sp.unlock ? 255 : 350)))));
+        const d = sp.detached ? 36.0 : (sp.pressed ? 38.0 : (sp.reordering ? 13.4 : (sp.exiting ? 19.5 : (sp.popIn ? 16.5 : (sp.unlock ? 16.2 : 15.5)))));
+        const minScale = sp.popIn ? 0.68 : 0.76;
+        const maxScale = (sp.unlock || sp.exiting || sp.reordering || sp.detached) ? 1.55 : 1.22;
+        const isLayoutPull = Boolean(sp.pressed && sp.layoutDraggable);
+        const maxTx = (sp.detached || sp.reordering) ? 1800 : ((sp.unlock || sp.exiting) ? 140 : (isLayoutPull ? 64 : 28));
+        const minTy = (sp.detached || sp.reordering) ? -1000 : (sp.popIn ? -54 : ((sp.unlock || sp.exiting) ? -90 : (isLayoutPull ? -56 : -24)));
+        const maxTy = (sp.detached || sp.reordering) ? 1000 : (sp.popIn ? 320 : ((sp.unlock || sp.exiting) ? 140 : (isLayoutPull ? 56 : 24)));
 
         sp.vel += (-k * (sp.scale - sp.target) - d * sp.vel) * dt;
         sp.scale = Math.max(minScale, Math.min(maxScale, sp.scale + sp.vel * dt));
@@ -2290,6 +5417,12 @@
         sp.vsy += (-k * (sp.sy - sp.targetSy) - d * sp.vsy) * dt;
         sp.sy = Math.max(-0.22, Math.min(0.26, sp.sy + sp.vsy * dt));
 
+        if (sp.detached) {
+          const kTiltDecay = Math.exp(-14 * dt);
+          sp.targetRx *= kTiltDecay;
+          sp.targetRy *= kTiltDecay;
+          sp.targetRz *= kTiltDecay;
+        }
         sp.vrx += (-k * (sp.rx - sp.targetRx) - d * sp.vrx) * dt;
         sp.rx = Math.max(-34, Math.min(34, sp.rx + sp.vrx * dt));
 
@@ -2317,10 +5450,14 @@
 
         const settled =
           !sp.pressed &&
+          !sp.detached &&
+          !sp.exiting &&
           Math.abs(sp.scale - 1.0) < 0.0007 &&
           Math.abs(sp.vel) < 0.003 &&
+          Math.abs(sp.tx - sp.targetTx) < 0.06 &&
           Math.abs(sp.tx) < 0.06 &&
           Math.abs(sp.vtx) < 0.25 &&
+          Math.abs(sp.ty - sp.targetTy) < 0.06 &&
           Math.abs(sp.ty) < 0.06 &&
           Math.abs(sp.vty) < 0.25 &&
           Math.abs(sp.sx) < 0.0007 &&
@@ -2340,6 +5477,19 @@
         } else {
           activeAnim = true;
         }
+      }
+
+      // 3. Combo Danmaku launch shockwave ripple & individual icon domino push
+      if (this.danmakuRipple) {
+        const elapsed = nowMs - this.danmakuRipple.startMs;
+        if (elapsed >= this.danmakuRipple.duration) {
+          this.danmakuRipple = null;
+        } else {
+          activeAnim = true;
+        }
+      }
+      if (this.iconWaves.size > 0) {
+        activeAnim = true;
       }
 
       return activeAnim;
@@ -2367,7 +5517,7 @@
         } else {
           // Wide grouped capsules swell/stretch proportionally softer in width; circles stretch isotropically
           const xGain = aspect > 1.6 ? Math.max(0.35, 1.45 / aspect) : 1.0;
-          const maxOut = sp.unlock ? 1.55 : 1.26;
+          const maxOut = (sp.unlock || sp.exiting) ? 1.55 : 1.26;
           spSx = Math.max(0.82, Math.min(maxOut, 1.0 + delta * xGain + sp.sx * xGain));
           spSy = Math.max(0.82, Math.min(maxOut, 1.0 + delta + sp.sy));
         }
@@ -2379,7 +5529,7 @@
       }
 
       const minScaleOut = pill.isPopup ? 0.68 : (morph ? 0.72 : 0.82);
-      const maxScaleOut = (sp && sp.unlock) || morph ? 1.55 : 1.26;
+      const maxScaleOut = (sp && (sp.unlock || sp.exiting)) || morph ? 1.55 : 1.26;
       const sX = Math.max(minScaleOut, Math.min(maxScaleOut, spSx * (morph ? morph.sX : 1.0)));
       const sY = Math.max(minScaleOut, Math.min(maxScaleOut, spSy * (morph ? morph.sY : 1.0)));
       const tx = spTx + (morph ? morph.tx : 0.0);
@@ -2387,16 +5537,25 @@
       const rx = (sp ? sp.rx : 0.0) + (morph && morph.rx ? morph.rx : 0.0);
       const ry = (sp ? sp.ry : 0.0) + (morph && morph.ry ? morph.ry : 0.0);
       const rz = (sp ? sp.rz : 0.0) + (morph && morph.rz ? morph.rz : 0.0);
-      const has3d = pill.isPopup && (Math.abs(rx) > 0.03 || Math.abs(ry) > 0.03 || Math.abs(rz) > 0.02);
+      const allow3d = pill.isPopup || Boolean(sp && (sp.detached || sp.reordering));
+      const has3d = allow3d && (Math.abs(rx) > 0.03 || Math.abs(ry) > 0.03 || Math.abs(rz) > 0.02);
+      const perspPx = pill.isPopup ? 560 : 720;
       const tilt3d = has3d
-        ? `perspective(720px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg)`
+        ? `perspective(${perspPx}px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg)`
         : '';
 
       const cx = pill.left + pill.width * 0.5;
       const cy = pill.top + pill.height * 0.5;
-      const elRect = el.getBoundingClientRect();
-      const origX = cx - elRect.left;
-      const origY = cy - elRect.top;
+      // Use cached rest element origin whenever available (ZERO forced DOM layout read during 144Hz/240Hz animations!)
+      let origX, origY;
+      if (Number.isFinite(pill.elLeft) && Number.isFinite(pill.elTop)) {
+        origX = cx - pill.elLeft;
+        origY = cy - pill.elTop;
+      } else {
+        const elRect = el.getBoundingClientRect();
+        origX = cx - elRect.left;
+        origY = cy - elRect.top;
+      }
       const newCx = cx + tx;
       const newCy = cy + ty;
       const newW = pill.width * sX;
@@ -2417,6 +5576,30 @@
       this.setPopupTransform(el, tr, orig);
     }
 
+    applyRippleImpulseToPill(pill, activeRipple) {
+      if (!activeRipple || !this.danmakuRipple || !pill || !pill.el) return;
+      const hitSet = this.danmakuRipple.hitPills;
+      if (!hitSet || hitSet.has(pill.el)) return;
+      const cx = pill.left + pill.width * 0.5;
+      const cy = pill.top + pill.height * 0.5;
+      const dx = cx - activeRipple.x;
+      const dy = cy - activeRipple.y;
+      const dist = Math.hypot(dx, dy);
+      if (activeRipple.radius < dist - 28) return;
+
+      hitSet.add(pill.el);
+      const sp = this.getOrCreateSpring(pill.el);
+      if (sp.pressed) return;
+      const nx = dist > 1 ? dx / dist : 0;
+      const ny = dist > 1 ? dy / dist : -1;
+      const att = Math.max(0.45, 1.0 - dist / Math.max(1, this.danmakuRipple.maxRadius * 1.15));
+      sp.vtx += nx * 135 * att;
+      sp.vty += (ny * 55 - 38) * att;
+      sp.vel += 1.65 * att;
+      sp.vsx += Math.abs(nx) * 0.95 * att;
+      sp.vsy -= Math.abs(nx) * 0.35 * att;
+    }
+
     renderFrame(isSyncPrePaint = false) {
       if (this.disposed || !currentSettings.enabled || !this.renderer) return;
 
@@ -2432,48 +5615,71 @@
       const isMiniplayer = this.isMiniplayerActive();
       this.playerEl.classList.toggle('yt-lg-miniplayer', isMiniplayer);
       if (isMiniplayer) {
-        this.renderer.clear();
         this.clearTags();
       }
 
-      // Step iOS-style bouncy fly-out exit animation when controls auto-hide
-      let exitPose = null;
-      if (this.controlsExit) {
-        const autohideNow = this.playerEl.classList.contains('ytp-autohide');
-        const p = (performance.now() - this.controlsExit.startMs) / this.controlsExit.duration;
+      // Step continuous non-linear interruptible visibility scalar (controlsVis: 0 = hidden ↔ 1 = visible)
+      const isExitingNow = Boolean(this.controlsExit);
+      if (isExitingNow) {
+        const autohideNow = this.playerEl.classList.contains('ytp-autohide') && !this.isBottomPinned();
         if (!autohideNow) {
-          this.finishControlsExit(true);
-          this.wasControlsHidden = true;
-        } else if (p >= 1) {
-          this.finishControlsExit(false);
+          this.interruptControlsExit();
         } else {
-          // Anticipation tuck inward (~0..22%) then snappy bouncy fly-out outward!
-          const c1 = 2.05;
-          const e = (c1 + 1) * p * p * p - c1 * p * p;
-          const alpha = p < 0.38 ? 1.0 : Math.max(0, 1 - Math.pow((p - 0.38) / 0.62, 1.45));
-          this.playerEl.style.setProperty('--yt-lg-exit-opacity', alpha.toFixed(3));
-          exitPose = { e, p };
+          const exitAge = (performance.now() - this.controlsExit.startMs) / 1000;
+          if (!this.controlsExit.fromRest || exitAge > 0.045) {
+            this.controlsVis *= Math.exp(-8.8 * this.lastDt);
+          }
+          if (this.controlsVis <= 0.015) {
+            this.finishControlsExit(false);
+          } else {
+            this.playerEl.style.setProperty('--yt-lg-exit-opacity', this.controlsVis.toFixed(3));
+          }
+        }
+      } else if (this.controlsVis < 1.0 && !this.wasControlsHidden) {
+        this.controlsVis += (1.0 - this.controlsVis) * (1 - Math.exp(-22 * this.lastDt));
+        if (this.controlsVis >= 0.994) {
+          this.controlsVis = 1.0;
+          this.playerEl.classList.remove('yt-lg-controls-entering');
+          this.playerEl.style.removeProperty('--yt-lg-exit-opacity');
+        } else {
+          this.playerEl.style.setProperty('--yt-lg-exit-opacity', this.controlsVis.toFixed(3));
         }
       }
+      const exitActive = Boolean(this.controlsExit);
 
       const openPopups = this.getOpenPopups();
+      if (!currentSettings.targets.settingsPopup) {
+        const sCand = this.playerEl.querySelector('.ytp-popup.ytp-settings-menu');
+        if (sCand && sCand.style.display !== 'none' && sCand.offsetWidth >= 30 && sCand.offsetHeight >= 30) {
+          this.ensureLayoutEditMenuItem(sCand);
+        } else if (this.mainPanelLayoutActive) {
+          this.mainPanelLayoutActive = false;
+          this.mainPanelExpandedH = 0;
+        }
+      }
       const hasOpenPopup = Boolean(openPopups.settingsEl || openPopups.contextEl || this.closingSettings);
       const controlsHidden = this.isControlsHidden(isMiniplayer);
+
+      // Collect Liquid Glass subtitle cards even when controls autohide!
+      const captionRes = this.collectCaptionPills(isMiniplayer, this.lastDt);
+      const hasCaptions = captionRes.pills.length > 0;
+      this.playerEl.classList.toggle('yt-lg-has-captions', hasCaptions);
 
       if (controlsHidden) {
         this.wasControlsHidden = true;
       }
 
-      if (controlsHidden && !hasOpenPopup) {
-        // Controls and all popups are invisible — idle with 0 GPU usage
-        this.clearSpringTransforms();
-        this.pillSprings.clear();
+      if (controlsHidden && !hasOpenPopup && !hasCaptions) {
+        // Controls, popups, and liquid subtitles are all inactive — enter Deep Sleep IMMEDIATELY (0 CPU / 0 GPU!)
         if (isMiniplayer) {
           this.playerEl.classList.add('yt-lg-center-hidden');
         }
-        if (this.popupCanvas) this.popupCanvas.classList.remove('yt-lg-visible');
-        if (this.contextCanvas) this.contextCanvas.classList.remove('yt-lg-visible');
+        this.enterSleep();
         return;
+      }
+
+      if (this.isSleeping) {
+        this.wakeFromSleep();
       }
 
       const video = this.playerEl.querySelector('video.html5-main-video') || this.playerEl.querySelector('video');
@@ -2481,31 +5687,120 @@
       this.ensureVideoBinding(video);
 
       const isPlaying = !video.paused && !video.ended && video.readyState >= 2;
+      const hasRvfc = typeof video.requestVideoFrameCallback === 'function';
       const videoTime = video.currentTime;
-      const videoChanged = Math.abs(videoTime - this.lastVideoTime) > 1e-4;
-      const videoRect = getPaintedVideoRect(video);
+      const videoChanged = hasRvfc
+        ? (this.videoFrameId !== this.lastRenderedVideoFrameId)
+        : (Math.abs(videoTime - this.lastVideoTime) > 1e-4);
       const dpr = Math.min(currentSettings.maxDpr, window.devicePixelRatio || 1);
-      const MARGIN_PX = 28;
 
-      let anyGeomChanged = physicsActive;
+      let anyGeomChanged = physicsActive || captionRes.active;
 
-      // Temporarily clear DOM spring transforms BEFORE measuring popups & pills so there is zero double-scaling
-      this.clearSpringTransforms();
+      // Zero-Layout-Thrash Fast Path: when DOM layout hasn't mutated and no popup/drag/volume-expand is active,
+      // reuse cached rest pill geometry directly on GPU with ZERO clearSpringTransforms() / getBoundingClientRect() calls!
+      const nowFrameMs = performance.now();
+      const prevSnap = this.cachedSnapshot;
+      const curCenterHidden = this.playerEl.classList.contains('yt-lg-center-hidden');
+      const canReuseLayout = Boolean(
+        !isSyncPrePaint &&
+        !this.layoutDirty &&
+        prevSnap &&
+        prevSnap.controlsHidden === controlsHidden &&
+        prevSnap.isMiniplayer === isMiniplayer &&
+        prevSnap.centerHidden === curCenterHidden &&
+        prevSnap.playPos === currentSettings.playButtonPosition &&
+        prevSnap.rightMode === currentSettings.rightControlsMode &&
+        !hasOpenPopup &&
+        !this.detachedDrag &&
+        !this.lastVolMorphActive &&
+        (nowFrameMs - this.lastSnapshotMs) < 450
+      );
+
+      const clonePills = (arr) => {
+        const out = new Array(arr.length);
+        for (let i = 0; i < arr.length; i++) {
+          const src = arr[i];
+          out[i] = {
+            el: src.el,
+            left: src.left,
+            top: src.top,
+            width: src.width,
+            height: src.height,
+            borderRadius: src.borderRadius,
+            isPopup: src.isPopup,
+            isTopBar: src.isTopBar,
+            elLeft: src.elLeft,
+            elTop: src.elTop
+          };
+        }
+        return out;
+      };
+
+      let videoRect;
+      let pillsViewport;
+      if (canReuseLayout) {
+        videoRect = prevSnap.videoRect;
+        pillsViewport = clonePills(prevSnap.barPills);
+      } else {
+        videoRect = getPaintedVideoRect(video);
+        // Temporarily clear DOM spring transforms BEFORE measuring popups & pills so there is zero double-scaling
+        this.clearSpringTransforms();
+        pillsViewport = (controlsHidden || isMiniplayer) ? [] : this.collectPills();
+      }
+      if (!controlsHidden && !isMiniplayer && this.detachedDrag && !this.detachedDrag.isCenterPlay) {
+        const drag = this.detachedDrag;
+        const dp = pillsViewport.find((p) => p.el === drag.pillEl);
+        const dsp = this.pillSprings.get(drag.pillEl);
+        if (dp && dsp) {
+          dsp.targetTx = (drag.pointerX - drag.grabOffsetX) - (dp.left + dp.width * 0.5);
+          dsp.targetTy = (drag.pointerY - drag.grabOffsetY) - (dp.top + dp.height * 0.5);
+          anyGeomChanged = true;
+        }
+      }
 
       // Render Settings & Right-Click Context Menu Liquid Glass popups (even if bottom controls autohid!)
-      const popupActive = this.renderPopups(openPopups, video, videoRect, dpr, isPlaying, videoChanged || physicsActive);
-      if (popupActive) anyGeomChanged = true;
+      const popupResult = hasOpenPopup
+        ? this.renderPopups(openPopups, video, videoRect, dpr, isPlaying, videoChanged || physicsActive, hasRvfc, pillsViewport)
+        : (this.wasSettingsOpen || this.wasContextOpen
+          ? this.renderPopups(openPopups, video, videoRect, dpr, isPlaying, videoChanged || physicsActive, hasRvfc, pillsViewport)
+          : null);
+      if (popupResult && popupResult.changed) anyGeomChanged = true;
+      const settingsMorphPartner = popupResult ? popupResult.settingsMorphPartner : null;
 
-      if (controlsHidden) {
+      if (controlsHidden && !hasCaptions) {
         if (isMiniplayer) this.playerEl.classList.add('yt-lg-center-hidden');
-        if (videoChanged) this.lastVideoTime = videoTime;
+        if (videoChanged) {
+          this.lastVideoTime = videoTime;
+          this.lastRenderedVideoFrameId = this.videoFrameId;
+        }
         if (this.dirtyFrames > 0) this.dirtyFrames -= 1;
-        if (isPlaying || anyGeomChanged || this.dirtyFrames > 0) this.ensureLoop();
+        const keepHiddenRaf = !isSyncPrePaint && !this.isVideoSyncLocked() && ((!hasRvfc && isPlaying) || anyGeomChanged || this.dirtyFrames > 0);
+        if (keepHiddenRaf) this.ensureLoop();
         return;
       }
 
+      let activeRipple = null;
+      const topPills = [];
+      const centerPills = [];
+      let rawBarForSnap = null;
+      let rawTopForSnap = null;
+      let rawCenterForSnap = null;
+      let playerBoxForSnap = null;
+
+      if (!controlsHidden) {
+      // Keep timeline progress, chapter segments, scrubber knob, & time readout running live while pinned/typing
+      this.syncPinnedTimeline(video);
+
       // Sync center mode eligibility (works in normal player, fullscreen, AND Miniplayer!)
-      const playerBox = this.playerEl.getBoundingClientRect();
+      const playerBox = canReuseLayout ? prevSnap.playerBox : this.playerEl.getBoundingClientRect();
+      playerBoxForSnap = playerBox;
+      if (!canReuseLayout) {
+        rawBarForSnap = clonePills(pillsViewport);
+      }
+      // Keep creator channel watermark sitting cleanly 10px above the pinned Liquid Glass bar during autohide
+      if (this.syncPinnedWatermark(isMiniplayer, this.lastDt)) {
+        anyGeomChanged = true;
+      }
       const wantsCenter =
         (currentSettings.playButtonPosition === 'center' || isMiniplayer) &&
         playerBox.width >= 200 &&
@@ -2517,51 +5812,107 @@
         this.updateCenterSeekLabels();
         this.updateCenterPlayIcon(video);
 
+        // When bottom bar is pinned or typing, keep center buttons cleanly hidden during autohide so they don't block the video
         const hideCenterNow =
           this.playerEl.classList.contains('unstarted-mode') ||
-          this.playerEl.classList.contains('ad-showing');
+          this.playerEl.classList.contains('ad-showing') ||
+          (this.isBottomPinned() && this.playerEl.classList.contains('ytp-autohide'));
         this.playerEl.classList.toggle('yt-lg-center-hidden', hideCenterNow);
       } else {
         this.playerEl.classList.remove('yt-lg-center-mode');
         this.playerEl.classList.add('yt-lg-center-hidden');
-        if (this.centerRenderer) this.centerRenderer.clear();
       }
 
-      // Trigger iPhone lock-screen unlock fly-in bounce ONLY when controls truly unhide (never while autohide is active!)
+      // Compute active Danmaku combo shockwave BEFORE stepping pills so each pill & icon physically bounces as the wave passes!
+      if (this.danmakuRipple) {
+        const rp = Math.min(1, Math.max(0, (performance.now() - this.danmakuRipple.startMs) / this.danmakuRipple.duration));
+        const easeOut = 1 - Math.pow(1 - rp, 1.75);
+        const rise = rp < 0.14 ? Math.sin((rp / 0.14) * Math.PI * 0.5) : 1.0;
+        const fade = Math.pow(1 - rp, 1.35);
+        activeRipple = {
+          x: this.danmakuRipple.x,
+          y: this.danmakuRipple.y,
+          radius: 14 + this.danmakuRipple.maxRadius * easeOut,
+          strength: rise * fade * 0.95,
+          tint: this.danmakuRipple.tint
+        };
+      }
+
+      // Trigger fresh iPhone lock-screen unlock wave ONLY when waking from fully hidden (NOT mid-air reversal!)
       const autohideNow = this.playerEl.classList.contains('ytp-autohide');
-      const triggerUnlock = !exitPose && !autohideNow && this.wasControlsHidden;
+      const triggerUnlock = !exitActive && !autohideNow && this.wasControlsHidden;
+      const assignExitTargets = exitActive && (!this.controlsExit.targetsAssigned || this.controlsDirPending === 'out');
       if (triggerUnlock) {
         this.wasControlsHidden = false;
+        this.controlsVis = 0.08;
+        this.playerEl.classList.add('yt-lg-controls-entering');
+        this.playerEl.style.setProperty('--yt-lg-exit-opacity', this.controlsVis.toFixed(3));
         for (const [el, sp] of Array.from(this.pillSprings.entries())) {
           if (sp && !sp.pressed && !sp.popIn) {
             this.pillSprings.delete(el);
           }
         }
-        this.markDirty(60);
+        this.markDirty(78);
         anyGeomChanged = true;
       }
-      if (exitPose) anyGeomChanged = true;
+      if (exitActive || this.controlsVis < 0.995) anyGeomChanged = true;
+      if (this.controlsExit && assignExitTargets) {
+        this.controlsExit.targetsAssigned = true;
+      }
+      this.controlsDirPending = null;
       const playerCx = playerBox.left + playerBox.width * 0.5;
       const halfPlayerW = Math.max(120, playerBox.width * 0.5);
 
-      const pillsViewport = isMiniplayer ? [] : this.collectPills();
+      // Compute distinct per-pill unlock stagger ranks (center-outward wave, ~55ms per pill like iOS lock screen!)
+      const hasVisibleCenter =
+        wantsCenter &&
+        this.centerContainer &&
+        !this.playerEl.classList.contains('yt-lg-center-hidden');
+      let unlockDelayMap = null;
+      if (triggerUnlock && pillsViewport.length > 0) {
+        unlockDelayMap = new Map();
+        const ranked = pillsViewport
+          .filter((p) => p.el)
+          .map((p) => ({
+            el: p.el,
+            dist: Math.abs((p.left + p.width * 0.5) - playerCx)
+          }))
+          .sort((a, b) => a.dist - b.dist);
+        const baseDelay = hasVisibleCenter ? 0.055 : 0.0;
+        for (let idx = 0; idx < ranked.length; idx++) {
+          unlockDelayMap.set(ranked[idx].el, baseDelay + idx * 0.055);
+        }
+      }
+
+      let foundVolPill = false;
+      let volMorphActiveNow = false;
       for (let i = 0; i < pillsViewport.length; i++) {
         const p = pillsViewport[i];
-        if (exitPose && p.el) {
-          const pillCx = p.left + p.width * 0.5;
-          const relX = Math.max(-1, Math.min(1, (pillCx - playerCx) / halfPlayerW));
-          const aspect = p.width / Math.max(1, p.height);
-          const xGain = aspect > 1.6 ? Math.max(0.35, 1.45 / aspect) : 1.0;
-          const e = exitPose.e;
-          const scDelta = (0.24 + Math.abs(relX) * 0.14) * e;
-          const exitMorph = {
-            tx: relX * 62 * e,
-            ty: (52 + Math.abs(relX) * 24) * e,
-            sX: Math.max(0.76, Math.min(1.5, 1.0 + scDelta * xGain)),
-            sY: Math.max(0.76, Math.min(1.5, 1.0 + scDelta))
-          };
+        if (exitActive && p.el) {
+          if (assignExitTargets || !this.pillSprings.has(p.el)) {
+            const pillCx = p.left + p.width * 0.5;
+            const relX = Math.max(-1, Math.min(1, (pillCx - playerCx) / halfPlayerW));
+            const sp = this.getOrCreateSpring(p.el);
+            const nearRest = Math.abs(sp.ty) < 8 && Math.abs(sp.tx) < 8;
+            sp.pressed = false;
+            sp.popIn = false;
+            sp.unlock = false;
+            sp.exiting = true;
+            sp.delay = 0;
+            sp.target = 1.24 + Math.abs(relX) * 0.14;
+            sp.targetTx = relX * 62;
+            sp.targetTy = 52 + Math.abs(relX) * 24;
+            sp.targetSx = 0;
+            sp.targetSy = 0;
+            sp.targetPulse = 0;
+            // Subtle iOS anticipation tuck ONLY when departing from rest; mid-air spam curves smoothly from live velocity!
+            if (nearRest) {
+              sp.vty -= 92;
+              sp.vel -= 0.72;
+            }
+          }
           this.exitTransformedEls.add(p.el);
-          this.applySpringToPill(p, exitMorph);
+          this.applySpringToPill(p);
           continue;
         }
         if (triggerUnlock && p.el && !this.pillSprings.has(p.el)) {
@@ -2570,8 +5921,9 @@
           const sp = this.getOrCreateSpring(p.el);
           sp.pressed = false;
           sp.popIn = false;
+          sp.exiting = false;
           sp.unlock = true;
-          sp.delay = Math.abs(relX) * 0.032;
+          sp.delay = unlockDelayMap ? (unlockDelayMap.get(p.el) || 0) : (Math.abs(relX) * 0.08);
           sp.scale = 1.24 + Math.abs(relX) * 0.14;
           sp.vel = -0.85;
           sp.target = 1.0;
@@ -2585,135 +5937,157 @@
           sp.sy = 0; sp.vsy = 0; sp.targetSy = 0;
           sp.pulse = 0; sp.targetPulse = 0;
         }
-        this.applySpringToPill(p);
-      }
-
-      // 1. Render bottom control bar Liquid Glass pills
-      if (pillsViewport.length === 0) {
-        this.renderer.clear();
-      } else {
-        const union = unionRects(pillsViewport);
-        if (union) {
-          const offsetRefEl = this.canvas.offsetParent || this.playerEl;
-          const offsetRefRect = offsetRefEl.getBoundingClientRect();
-          const canvasViewportLeft = Math.floor(union.left - MARGIN_PX);
-          const canvasViewportTop = Math.floor(union.top - MARGIN_PX);
-          const canvasWidthCss = Math.ceil(union.width + MARGIN_PX * 2);
-          const canvasHeightCss = Math.ceil(union.height + MARGIN_PX * 2);
-
-          const relLeft = canvasViewportLeft - offsetRefRect.left;
-          const relTop = canvasViewportTop - offsetRefRect.top;
-
-          let geomSig = `${canvasViewportLeft},${canvasViewportTop},${canvasWidthCss},${canvasHeightCss},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${Math.round(videoRect.width)},${Math.round(videoRect.height)},${dpr}`;
-          for (let i = 0; i < pillsViewport.length; i++) {
-            const p = pillsViewport[i];
-            geomSig += `|${Math.round(p.left * 2)},${Math.round(p.top * 2)},${Math.round(p.width * 2)},${Math.round(p.height * 2)},${Math.round(p.borderRadius * 2)}`;
-          }
-
-          const geomChanged = geomSig !== this.lastGeometrySig;
-          if (geomChanged) anyGeomChanged = true;
-          const shouldRender = isPlaying || videoChanged || geomChanged || physicsActive || this.dirtyFrames > 0;
-
-          if (shouldRender) {
-            if (geomChanged) {
-              this.canvas.style.left = `${relLeft}px`;
-              this.canvas.style.top = `${relTop}px`;
-              this.canvas.style.width = `${canvasWidthCss}px`;
-              this.canvas.style.height = `${canvasHeightCss}px`;
-              this.lastGeometrySig = geomSig;
-            }
-
-            const uploaded = this.renderer.updateSource(video);
-            if (!uploaded && !this.lastVideoUploadFailed && video.readyState >= 2) {
-              this.lastVideoUploadFailed = true;
-              this.playerEl.classList.remove('yt-lg-active', 'yt-lg-center-mode');
-              this.clearTags();
-              this.renderer.clear();
-              if (this.centerRenderer) this.centerRenderer.clear();
-              return;
-            }
-            if (uploaded) {
-              if (this.lastVideoUploadFailed) {
-                this.lastVideoUploadFailed = false;
-                this.playerEl.classList.add('yt-lg-active');
-              }
-
-              const pillsLocal = pillsViewport.map((p) => ({
-                x: p.left - canvasViewportLeft,
-                y: p.top - canvasViewportTop,
-                width: p.width,
-                height: p.height,
-                scaleX: p.scaleX || 1,
-                scaleY: p.scaleY || 1,
-                borderRadius: p.borderRadius,
-                clickX: p.clickX,
-                clickY: p.clickY,
-                clickPulse: p.clickPulse || 0
-              }));
-
-              this.renderer.resize(canvasWidthCss, canvasHeightCss, dpr, currentSettings.blurDownscale);
-              this.renderer.render({
-                dpr,
-                canvasRect: {
-                  left: canvasViewportLeft,
-                  top: canvasViewportTop,
-                  width: canvasWidthCss,
-                  height: canvasHeightCss
-                },
-                videoRect,
-                pills: pillsLocal,
-                pointer: this.pointer,
-                settings: currentSettings
-              });
-            }
+        let volMorph = null;
+        if (!triggerUnlock && p.el && p.el.classList.contains('ytp-volume-area')) {
+          foundVolPill = true;
+          volMorph = this.stepVolumeMorph(p, this.lastDt);
+          if (volMorph) {
+            volMorphActiveNow = true;
+            anyGeomChanged = true;
           }
         }
+        if (activeRipple && !exitActive) {
+          this.applyRippleImpulseToPill(p, activeRipple);
+        }
+        this.applySpringToPill(p, volMorph);
+      }
+      this.lastVolMorphActive = volMorphActiveNow;
+      if (!foundVolPill && !controlsHidden) {
+        this.volMorph.initialized = false;
       }
 
-      // 2. Render center overlay Liquid Glass circles (Rewind · Play/Pause · Forward)
+      // Timeline preview tooltip 3D tilt inertia when scrubbing (skip DOM query completely when cursor isn't over controls!)
+      if (!controlsHidden && (this.isPointerOverControls || this.tooltipTilt.wasVisible) && this.stepTooltipTilt(this.lastDt)) {
+        anyGeomChanged = true;
+      }
+
+      // Fullscreen Top Chrome Bar glass capsules (hide cleanly on autohide even if bottom bar is pinned!)
+      const collectedTop = canReuseLayout
+        ? clonePills(prevSnap.topPills)
+        : ((isMiniplayer || (this.isBottomPinned() && this.playerEl.classList.contains('ytp-autohide')))
+          ? []
+          : this.collectFullscreenTopPills());
+      if (!canReuseLayout) {
+        rawTopForSnap = clonePills(collectedTop);
+      }
+      for (let i = 0; i < collectedTop.length; i++) {
+        const tp = collectedTop[i];
+        const pillCx = tp.left + tp.width * 0.5;
+        const relX = Math.max(-1, Math.min(1, (pillCx - playerCx) / halfPlayerW));
+        if (exitActive && tp.el) {
+          if (assignExitTargets || !this.pillSprings.has(tp.el)) {
+            const sp = this.getOrCreateSpring(tp.el);
+            const nearRest = Math.abs(sp.ty) < 8 && Math.abs(sp.tx) < 8;
+            sp.pressed = false;
+            sp.popIn = false;
+            sp.unlock = false;
+            sp.exiting = true;
+            sp.delay = 0;
+            sp.target = 1.2;
+            sp.targetTx = relX * 48;
+            sp.targetTy = -52;
+            sp.targetSx = 0;
+            sp.targetSy = 0;
+            sp.targetPulse = 0;
+            if (nearRest) {
+              sp.vty += 76;
+              sp.vel -= 0.65;
+            }
+          }
+          this.exitTransformedEls.add(tp.el);
+          this.applySpringToPill(tp);
+          topPills.push(tp);
+          continue;
+        }
+        if (triggerUnlock && tp.el && !this.pillSprings.has(tp.el)) {
+          const sp = this.getOrCreateSpring(tp.el);
+          sp.pressed = false;
+          sp.popIn = false;
+          sp.exiting = false;
+          sp.unlock = true;
+          sp.delay = (hasVisibleCenter ? 0.07 : 0.02) + i * 0.06;
+          sp.scale = 1.2;
+          sp.vel = -0.8;
+          sp.target = 1.0;
+          sp.tx = relX * 44;
+          sp.vtx = -sp.tx * 2.2;
+          sp.targetTx = 0;
+          sp.ty = -48;
+          sp.vty = -sp.ty * 2.4;
+          sp.targetTy = 0;
+          sp.sx = 0; sp.vsx = 0; sp.targetSx = 0;
+          sp.sy = 0; sp.vsy = 0; sp.targetSy = 0;
+          sp.pulse = 0; sp.targetPulse = 0;
+        }
+        this.applySpringToPill(tp);
+        topPills.push(tp);
+      }
+
+      // Collect center overlay Liquid Glass circles (Rewind · Play/Pause · Forward) into the SAME unified WebGL context!
       if (
         wantsCenter &&
         this.centerContainer &&
-        this.centerCanvas &&
-        this.centerRenderer &&
-        !this.centerRenderer.isContextLost() &&
         !this.playerEl.classList.contains('yt-lg-center-hidden')
       ) {
-        const centerBtns = [this.centerBackBtn, this.centerPlayBtn, this.centerFwdBtn];
-        const centerPills = [];
-        const pad = currentSettings.shapePaddingPx;
-        for (const btn of centerBtns) {
-          if (!btn || !btn.isConnected) continue;
-          const r = btn.getBoundingClientRect();
-          if (r.width < 12 || r.height < 12) continue;
-          const w = Math.max(12, r.width + pad * 2);
-          const h = Math.max(12, r.height + pad * 2);
-          const pill = {
-            el: btn,
-            left: r.left - pad,
-            top: r.top - pad,
-            width: w,
-            height: h,
-            borderRadius: Math.min(w, h) * 0.5
-          };
-          if (exitPose) {
-            const side = btn === this.centerBackBtn ? -1 : (btn === this.centerFwdBtn ? 1 : 0);
-            const e = exitPose.e;
-            const sc = Math.max(0.74, Math.min(1.55, 1.0 + (side === 0 ? 0.34 : 0.44) * e));
-            this.exitTransformedEls.add(btn);
-            this.applySpringToPill(pill, {
-              tx: side * 82 * e,
-              ty: (side === 0 ? 14 : 22) * e,
-              sX: sc,
-              sY: sc
+        let baseCenterList;
+        if (canReuseLayout) {
+          baseCenterList = clonePills(prevSnap.centerPills);
+        } else {
+          baseCenterList = [];
+          const centerBtns = [this.centerBackBtn, this.centerPlayBtn, this.centerFwdBtn];
+          const pad = currentSettings.shapePaddingPx;
+          for (const btn of centerBtns) {
+            if (!btn || !btn.isConnected) continue;
+            const r = btn.getBoundingClientRect();
+            if (r.width < 12 || r.height < 12) continue;
+            const w = Math.max(12, r.width + pad * 2);
+            const h = Math.max(12, r.height + pad * 2);
+            baseCenterList.push({
+              el: btn,
+              left: r.left - pad,
+              top: r.top - pad,
+              width: w,
+              height: h,
+              borderRadius: Math.min(w, h) * 0.5,
+              elLeft: r.left,
+              elTop: r.top
             });
+          }
+          rawCenterForSnap = clonePills(baseCenterList);
+        }
+        for (let ci = 0; ci < baseCenterList.length; ci++) {
+          const pill = baseCenterList[ci];
+          const btn = pill.el;
+          if (exitActive) {
+            if (assignExitTargets || !this.pillSprings.has(btn)) {
+              const side = btn === this.centerBackBtn ? -1 : (btn === this.centerFwdBtn ? 1 : 0);
+              const sp = this.getOrCreateSpring(btn);
+              const nearRest = Math.abs(sp.ty) < 8 && Math.abs(sp.tx) < 8;
+              sp.pressed = false;
+              sp.popIn = false;
+              sp.unlock = false;
+              sp.exiting = true;
+              sp.delay = 0;
+              sp.target = side === 0 ? 1.34 : 1.44;
+              sp.targetTx = side * 82;
+              sp.targetTy = side === 0 ? 14 : 22;
+              sp.targetSx = 0;
+              sp.targetSy = 0;
+              sp.targetPulse = 0;
+              if (nearRest) {
+                sp.vel -= 0.85;
+              }
+            }
+            this.exitTransformedEls.add(btn);
+            this.applySpringToPill(pill);
           } else if (triggerUnlock && !this.pillSprings.has(btn)) {
             const sp = this.getOrCreateSpring(btn);
             const side = btn === this.centerBackBtn ? -1 : (btn === this.centerFwdBtn ? 1 : 0);
             sp.pressed = false;
             sp.popIn = false;
+            sp.exiting = false;
             sp.unlock = true;
-            sp.delay = side === 0 ? 0 : 0.024;
+            sp.delay = side === 0 ? 0 : (side < 0 ? 0.055 : 0.085);
             sp.scale = side === 0 ? 1.34 : 1.44;
             sp.vel = -1.1;
             sp.target = 1.0;
@@ -2728,60 +6102,165 @@
             sp.pulse = 0; sp.targetPulse = 0;
             this.applySpringToPill(pill);
           } else {
+            if (this.detachedDrag && this.detachedDrag.isCenterPlay && btn === this.centerPlayBtn) {
+              const drag = this.detachedDrag;
+              const dsp = this.pillSprings.get(btn);
+              if (dsp) {
+                dsp.targetTx = (drag.pointerX - drag.grabOffsetX) - (pill.left + pill.width * 0.5);
+                dsp.targetTy = (drag.pointerY - drag.grabOffsetY) - (pill.top + pill.height * 0.5);
+                anyGeomChanged = true;
+              }
+            }
+            if (activeRipple) this.applyRippleImpulseToPill(pill, activeRipple);
             this.applySpringToPill(pill);
           }
           centerPills.push(pill);
         }
+      }
 
-        const cUnion = unionRects(centerPills);
-        if (cUnion) {
-          const offsetRefEl = this.centerCanvas.offsetParent || this.playerEl;
-          const offsetRefRect = offsetRefEl.getBoundingClientRect();
-          const cLeft = Math.floor(cUnion.left - MARGIN_PX);
-          const cTop = Math.floor(cUnion.top - MARGIN_PX);
-          const cW = Math.ceil(cUnion.width + MARGIN_PX * 2);
-          const cH = Math.ceil(cUnion.height + MARGIN_PX * 2);
+      // Step individual per-icon shockwave domino push & bounce as the light ring passes each button!
+      if (!exitActive && this.stepIconShockwaves(activeRipple, this.lastDt)) {
+        anyGeomChanged = true;
+      }
 
-          let cSig = `${cLeft},${cTop},${cW},${cH},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${Math.round(videoRect.width)},${Math.round(videoRect.height)},${dpr}`;
-          for (let i = 0; i < centerPills.length; i++) {
-            const p = centerPills[i];
-            cSig += `|${Math.round(p.left * 2)},${Math.round(p.top * 2)},${Math.round(p.width * 2)},${Math.round(p.height * 2)}`;
+      // Attach active Settings Liquid Morph partner onto its anchor bar pill so both render as ONE continuous SDF metaball!
+      if (settingsMorphPartner && settingsMorphPartner.anchorEl) {
+        for (let i = 0; i < pillsViewport.length; i++) {
+          if (pillsViewport[i].el === settingsMorphPartner.anchorEl) {
+            pillsViewport[i].morphPartner = settingsMorphPartner;
+            break;
+          }
+        }
+      }
+      } else if (isMiniplayer) {
+        this.playerEl.classList.add('yt-lg-center-hidden');
+      }
+
+      // Unified single-context WebGL render for bottom bar, center Play/Seek, fullscreen top bar, & Liquid Glass Subtitles!
+      const allPills = controlsHidden ? [] : pillsViewport.slice();
+      for (let i = 0; i < centerPills.length; i++) allPills.push(centerPills[i]);
+      for (let i = 0; i < topPills.length; i++) allPills.push(topPills[i]);
+      for (let i = 0; i < captionRes.pills.length; i++) allPills.push(captionRes.pills[i]);
+      // Render any carried detached pill LAST so its glass lens sits crisply ON TOP of neighboring pills!
+      if (this.detachedDrag && allPills.length > 1) {
+        const dIdx = allPills.findIndex((p) => p.el === this.detachedDrag.pillEl);
+        if (dIdx >= 0 && dIdx < allPills.length - 1) {
+          const [carried] = allPills.splice(dIdx, 1);
+          allPills.push(carried);
+        }
+      }
+      if (allPills.length === 0) {
+        this.renderer.clear();
+        this.lastGeometrySig = '';
+      } else {
+        // Read ground-truth CSS-locked canvas rect directly (reused from snapshot on zero-layout-thrash fast path!)
+        const canvasRect = canReuseLayout ? prevSnap.canvasRect : this.canvas.getBoundingClientRect();
+        if (!canReuseLayout && !hasOpenPopup && !this.detachedDrag && !this.lastVolMorphActive) {
+          this.cachedSnapshot = {
+            controlsHidden,
+            isMiniplayer,
+            centerHidden: this.playerEl.classList.contains('yt-lg-center-hidden'),
+            playPos: currentSettings.playButtonPosition,
+            rightMode: currentSettings.rightControlsMode,
+            videoRect,
+            canvasRect,
+            playerBox: playerBoxForSnap || canvasRect,
+            barPills: rawBarForSnap || [],
+            topPills: rawTopForSnap || [],
+            centerPills: rawCenterForSnap || []
+          };
+          this.layoutDirty = false;
+          this.lastSnapshotMs = nowFrameMs;
+        }
+        const canvasViewportLeft = canvasRect.left;
+        const canvasViewportTop = canvasRect.top;
+        const canvasWidthCss = canvasRect.width;
+        const canvasHeightCss = canvasRect.height;
+
+        if (canvasWidthCss < 2 || canvasHeightCss < 2) {
+          this.renderer.clear();
+          this.lastGeometrySig = '';
+        } else {
+          let geomSig = `${Math.round(canvasViewportLeft * 2)},${Math.round(canvasViewportTop * 2)},${Math.round(canvasWidthCss * 2)},${Math.round(canvasHeightCss * 2)},${Math.round(videoRect.left * 2)},${Math.round(videoRect.top * 2)},${Math.round(videoRect.width * 2)},${Math.round(videoRect.height * 2)},${dpr}`;
+          for (let i = 0; i < allPills.length; i++) {
+            const p = allPills[i];
+            const pAlpha = p.isCaption ? 1 : this.controlsVis;
+            geomSig += `|${Math.round(p.left * 2)},${Math.round(p.top * 2)},${Math.round(p.width * 2)},${Math.round(p.height * 2)},${Math.round((p.scaleX || 1) * 100)},${Math.round((p.scaleY || 1) * 100)},${Math.round(p.borderRadius * 2)},${Math.round((p.clickPulse || 0) * 100)},${Math.round(pAlpha * 100)}`;
+            if (p.morphPartner) {
+              const mp = p.morphPartner;
+              geomSig += `M${Math.round(mp.left * 2)},${Math.round(mp.top * 2)},${Math.round(mp.width * 2)},${Math.round(mp.height * 2)},${Math.round(mp.borderRadius * 2)},${Math.round((mp.k || 0) * 10)}`;
+            }
           }
 
-          const cGeomChanged = cSig !== this.lastCenterGeometrySig;
-          if (cGeomChanged) anyGeomChanged = true;
-          const shouldRenderCenter = isPlaying || videoChanged || cGeomChanged || physicsActive || this.dirtyFrames > 0;
+          const geomChanged = geomSig !== this.lastGeometrySig;
+          if (geomChanged) anyGeomChanged = true;
+          const shouldRender =
+            isSyncPrePaint ||
+            (!hasRvfc && isPlaying) ||
+            videoChanged ||
+            geomChanged ||
+            physicsActive ||
+            this.dirtyFrames > 0;
 
-          if (shouldRenderCenter) {
-            if (cGeomChanged) {
-              this.centerCanvas.style.left = `${cLeft - offsetRefRect.left}px`;
-              this.centerCanvas.style.top = `${cTop - offsetRefRect.top}px`;
-              this.centerCanvas.style.width = `${cW}px`;
-              this.centerCanvas.style.height = `${cH}px`;
-              this.lastCenterGeometrySig = cSig;
+          if (shouldRender) {
+            this.lastGeometrySig = geomSig;
+
+            const uploaded = this.renderer.updateSource(video, this.videoFrameId);
+            if (!uploaded && !this.lastVideoUploadFailed && video.readyState >= 2) {
+              this.lastVideoUploadFailed = true;
+              this.playerEl.classList.remove('yt-lg-active', 'yt-lg-center-mode');
+              this.clearTags();
+              this.renderer.clear();
+              return;
             }
+            if (uploaded) {
+              if (this.lastVideoUploadFailed) {
+                this.lastVideoUploadFailed = false;
+                this.playerEl.classList.add('yt-lg-active');
+              }
 
-            if (this.centerRenderer.updateSource(video)) {
-              const localCenterPills = centerPills.map((p) => ({
-                x: p.left - cLeft,
-                y: p.top - cTop,
-                width: p.width,
-                height: p.height,
-                scaleX: p.scaleX || 1,
-                scaleY: p.scaleY || 1,
-                borderRadius: p.borderRadius,
-                clickX: p.clickX,
-                clickY: p.clickY,
-                clickPulse: p.clickPulse || 0
-              }));
+              const pillsLocal = allPills.map((p) => {
+                const out = {
+                  x: p.left - canvasViewportLeft,
+                  y: p.top - canvasViewportTop,
+                  width: p.width,
+                  height: p.height,
+                  scaleX: p.scaleX || 1,
+                  scaleY: p.scaleY || 1,
+                  borderRadius: p.borderRadius,
+                  customRadius: p.customRadius,
+                  alpha: p.isCaption ? 1.0 : this.controlsVis,
+                  clickX: p.clickX,
+                  clickY: p.clickY,
+                  clickPulse: p.clickPulse || 0
+                };
+                if (p.morphPartner) {
+                  const mp = p.morphPartner;
+                  out.morphPartner = {
+                    x: mp.left - canvasViewportLeft,
+                    y: mp.top - canvasViewportTop,
+                    width: mp.width,
+                    height: mp.height,
+                    borderRadius: mp.borderRadius,
+                    k: mp.k || 0
+                  };
+                }
+                return out;
+              });
 
-              this.centerRenderer.resize(cW, cH, dpr, currentSettings.blurDownscale);
-              this.centerRenderer.render({
+              this.renderer.resize(canvasWidthCss, canvasHeightCss, dpr, currentSettings.blurDownscale);
+              this.renderer.render({
                 dpr,
-                canvasRect: { left: cLeft, top: cTop, width: cW, height: cH },
+                canvasRect: {
+                  left: canvasViewportLeft,
+                  top: canvasViewportTop,
+                  width: canvasWidthCss,
+                  height: canvasHeightCss
+                },
                 videoRect,
-                pills: localCenterPills,
+                pills: pillsLocal,
                 pointer: this.pointer,
+                ripple: activeRipple,
                 settings: currentSettings
               });
             }
@@ -2791,11 +6270,20 @@
 
       if (videoChanged) {
         this.lastVideoTime = videoTime;
+        this.lastRenderedVideoFrameId = this.videoFrameId;
       }
 
       if (!isSyncPrePaint && this.dirtyFrames > 0) this.dirtyFrames -= 1;
 
-      if (!isSyncPrePaint && (isPlaying || this.isPointerOverControls || anyGeomChanged || this.dirtyFrames > 0)) {
+      // Frame sync scheduler:
+      // - 'screen' (Display V-Sync): full monitor Hz during animations/pointer hover, drops to Video-FPS rVFC when idle
+      // - 'video' (Video FPS V-Sync): strictly locked 1:1 to rVFC video frames while playing (zero extra rAF draws!)
+      const keepRaf = !isSyncPrePaint && (
+        this.isVideoSyncLocked()
+          ? false
+          : ((!hasRvfc && isPlaying) || anyGeomChanged || this.dirtyFrames > 0)
+      );
+      if (keepRaf) {
         this.ensureLoop();
       }
     }
@@ -2805,8 +6293,19 @@
       this.disposed = true;
       this.stopLoop();
       this.clearTags();
+      this.cancelDetachedDrag();
+      this.removeDockIndicator();
+      this.removeLayoutEditMenuItem();
+      this.restoreNativeLayout(false);
       this.destroyCenterOverlay();
       this.destroyPopupOverlay();
+      this.destroyPinButton();
+      this.syncSplitSettingsButton(true);
+      this.resetPinnedWatermark();
+      for (const el of Array.from(this.iconWaves.keys())) {
+        this.cancelPopupTransform(el);
+      }
+      this.iconWaves.clear();
       if (this.popupChildObserver) this.popupChildObserver.disconnect();
       if (this.settingsObserver) this.settingsObserver.disconnect();
       for (const el of Array.from(this.popupAnims.keys())) {
@@ -2815,9 +6314,15 @@
       if (this.onContextMenuOpen) {
         this.playerEl.removeEventListener('contextmenu', this.onContextMenuOpen);
       }
-      this.playerEl.classList.remove('yt-lg-active', 'yt-lg-popup-glass', 'yt-lg-miniplayer', 'yt-lg-center-mode', 'yt-lg-center-hidden');
+      if (this.onDanmakuLaunch) {
+        this.playerEl.removeEventListener('yt-danmaku-launch', this.onDanmakuLaunch);
+      }
+      this.playerEl.classList.remove('yt-lg-active', 'yt-lg-popup-glass', 'yt-lg-caption-glass', 'yt-lg-pinned', 'yt-lg-layout-edit', 'yt-lg-is-reordering', 'yt-lg-center-dragging', 'yt-lg-split-right', 'yt-lg-miniplayer', 'yt-lg-center-mode', 'yt-lg-center-hidden', 'yt-lg-has-captions', 'yt-lg-controls-exiting', 'yt-lg-controls-entering');
       this.playerEl.style.removeProperty('--yt-lg-ui-opacity');
       this.playerEl.style.removeProperty('--yt-lg-ui-blend');
+      this.playerEl.style.removeProperty('--yt-lg-sub-scale');
+      this.playerEl.style.removeProperty('--yt-lg-exit-opacity');
+      this.playerEl.style.removeProperty('--yt-lg-controls-shift-y');
 
       if (this.classObserver) this.classObserver.disconnect();
       if (this.controlsObserver) this.controlsObserver.disconnect();
@@ -2855,6 +6360,7 @@
       if (this.onPillPointerUp) {
         window.removeEventListener('pointerup', this.onPillPointerUp);
         window.removeEventListener('pointercancel', this.onPillPointerUp);
+        window.removeEventListener('blur', this.onPillPointerUp);
       }
       this.clearSpringTransforms();
       this.pillSprings.clear();
@@ -2866,14 +6372,45 @@
         this.playerEl.removeEventListener('click', this.onVideoSurfaceBlock, true);
         this.playerEl.removeEventListener('dblclick', this.onVideoSurfaceBlock, true);
       }
+      if (this.onQualityItemClick) {
+        this.playerEl.removeEventListener('click', this.onQualityItemClick, true);
+      }
 
       window.removeEventListener('resize', this.onWindowResize);
+      if (this.onWindowScroll) window.removeEventListener('scroll', this.onWindowScroll);
       document.removeEventListener('fullscreenchange', this.onWindowResize);
       document.removeEventListener('visibilitychange', this.onWindowResize);
+      for (const tid of this.fsResyncTimers) window.clearTimeout(tid);
+      this.fsResyncTimers = [];
+      if (this.flexyObserver) {
+        this.flexyObserver.disconnect();
+        this.flexyObserver = null;
+      }
+      if (this.captionObserver) {
+        this.captionObserver.disconnect();
+        this.captionObserver = null;
+      }
+      this.captionObservedNode = null;
+      this.clearCaptionStates();
+      this.removeSubtitleSizeControl();
+      if (this.subSizeSaveTimer) {
+        window.clearTimeout(this.subSizeSaveTimer);
+        this.subSizeSaveTimer = 0;
+      }
+      if (this.layoutReapplyTimer) {
+        window.clearTimeout(this.layoutReapplyTimer);
+        this.layoutReapplyTimer = 0;
+      }
 
-      if (this.boundVideo && this.onVideoEvent) {
-        for (const ev of ['play', 'pause', 'playing', 'ended', 'seeked', 'loadeddata', 'timeupdate']) {
-          this.boundVideo.removeEventListener(ev, this.onVideoEvent);
+      if (this.boundVideo) {
+        if (this.videoFrameCbId !== null && typeof this.boundVideo.cancelVideoFrameCallback === 'function') {
+          try { this.boundVideo.cancelVideoFrameCallback(this.videoFrameCbId); } catch (_err) { /* ignore */ }
+        }
+        this.videoFrameCbId = null;
+        if (this.onVideoEvent) {
+          for (const ev of ['play', 'pause', 'playing', 'ended', 'seeked', 'loadeddata', 'timeupdate']) {
+            this.boundVideo.removeEventListener(ev, this.onVideoEvent);
+          }
         }
       }
 
@@ -2926,8 +6463,13 @@
     );
     for (const ctrl of controllers.values()) {
       ctrl.syncEnabledState();
-      ctrl.markDirty(12);
-      ctrl.ensureLoop();
+      if (currentSettings.enabled) {
+        if (!ctrl.isSleeping || currentSettings.pinControlBar || currentSettings.targets.subtitles) {
+          ctrl.wakeFromSleep();
+          ctrl.markDirty(12);
+          ctrl.ensureLoop();
+        }
+      }
     }
   }
 
@@ -2972,8 +6514,18 @@
     }, 250);
   };
 
-  const wakeAllForPopups = () => {
+  const wakeAllForPopups = (e) => {
+    const isCtx = !e || e.type === 'contextmenu';
+    const target = e && e.target;
     for (const ctrl of controllers.values()) {
+      if (ctrl.isSleeping && !isCtx) {
+        const insidePlayer = Boolean(target && ctrl.playerEl && ctrl.playerEl.contains(target));
+        const hasPopup = Boolean(ctrl.wasSettingsOpen || ctrl.wasContextOpen || ctrl.closingSettings);
+        if (!insidePlayer && !hasPopup) continue;
+      }
+      if (isCtx || (target && ctrl.playerEl && ctrl.playerEl.contains(target))) {
+        ctrl.wakeFromSleep();
+      }
       ctrl.markDirty(12);
       ctrl.ensureLoop();
     }

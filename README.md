@@ -1,8 +1,8 @@
-# YouTube Liquid Glass
+# KiraGlass
 
-Google Chrome extension (Manifest V3) that brings an **iOS 27-inspired real-time Liquid Glass UI** to the YouTube video player — featuring live glass refraction, subtle Fresnel lighting, elastic touch physics, fluid 3D menu animations, custom profiles, and 5 languages.
+Google Chrome extension (Manifest V3) that brings an **iOS 27-inspired real-time Liquid Glass UI** to the YouTube video player — featuring GPU-accelerated glass refraction, Liquid Glass subtitles, non-linear metaball morphing with 3D vertical pitch, an iPhone-style drag-to-arrange control bar, custom profiles, and 5 languages.
 
-> Tiện ích dành cho **Google Chrome** mang giao diện **Liquid Glass chuẩn iOS 27** lên trình phát video YouTube — với khúc xạ kính thời gian thực, ánh sáng viền theo con trỏ chuột, vật lý đàn hồi khi kéo chạm, hiệu ứng menu 3D mượt mà, quản lý hồ sơ tùy chỉnh và 5 ngôn ngữ.
+> Tiện ích dành cho **Google Chrome** mang giao diện **Liquid Glass chuẩn iOS 27** lên trình phát video YouTube — với khúc xạ kính tối ưu thuần GPU, phụ đề Liquid Glass, hiệu ứng tách giọt Liquid Morph kèm nghiêng dọc 3D, sắp xếp bố cục thanh điều khiển kéo-thả kiểu iPhone, quản lý hồ sơ tùy chỉnh và 5 ngôn ngữ.
 
 > [!NOTE]
 > **Browser Support / Hỗ trợ trình duyệt:** Currently recommended for **Google Chrome** only. Other browsers (such as **Brave**, **Firefox**, etc.) are not yet stable and may experience display or compatibility issues.
@@ -13,13 +13,40 @@ Google Chrome extension (Manifest V3) that brings an **iOS 27-inspired real-time
 
 ## Features / Tính năng nổi bật
 
-- **Real-Time Liquid Glass Optics:** Live refraction, Gaussian blur, chromatic dispersion, and vibrancy rendered behind YouTube's control bar, center Play/Seek controls, Settings menu, and right-click menu.
-- **Cursor-Reactive Lighting:** Soft, localized Fresnel highlights glide along the glass edges as you move your cursor, paired with a gentle circular glow when clicking or dragging.
-- **Elastic Touch & Drag Physics:** Press and tug any glass control or menu to feel smooth rubber-band stretching and spring snap-back.
-- **Fluid 3D Menu & Lock-Screen Animations:** Settings and context menus open with 3D perspective tilt, smoothly morph between submenus, and bounce away on close; player controls fly smoothly into place on hover.
-- **Profiles & Deep Customization:** Live preview popup with a clean default preset, custom config profiles (with JSON Import/Export), flexible layouts, and optional centered Play/Seek controls.
-- **Designed to Pair with [YouTube Danmaku](https://github.com/AleX10019/youtube-danmaku):** Seamlessly blends Danmaku's inline comment bar inside the Liquid Glass controls.
-- **5 Languages & Built-in Updater:** Supports **Tiếng Việt, English, 日本語, 中文, 한국어** with automatic GitHub Release update notifications and 1-click Windows `Update.bat`.
+- **GPU-First Real-Time Liquid Glass Engine:** Unified WebGL2/WebGL1 renderer with closed-form analytic SDF refraction, hardware bilinear Gaussian blur, zero-allocation video texture updates, and automatic **0% CPU / 0% GPU Deep Sleep** when controls are hidden. Supports **Display V-Sync** (60–240Hz) or **Video FPS V-Sync**.
+- **Liquid Glass Subtitles (CC):** Real-time refractive glass cards for YouTube subtitles with clean white proportional Sans-Serif typography, spring morphing (and smooth ease-in-out for auto-generated captions), plus a built-in **Subtitle Size** slider directly inside YouTube's Captions menu.
+- **Non-Linear iOS 27 Animations & 3D Pitch:** Interruptible hover unlock waves, fluid metaball Liquid Morph Settings menu with fast suction close, symmetrical 3D vertical pitch on Settings & right-click menus, stay-open Quality selector, and elastic rubber-band drag-stretch on every capsule.
+- **iPhone-Style Control Bar Layout Editor:** Rearrange control bar capsules freely across left and right sides with bouncy spring reflow, or drag Play/Pause between the center of the video and the bottom bar — saved automatically inside **Profiles**.
+- **Flexible Layouts, Additive Timeline & Pin Bar:** Switch between **Single Bar** or **Split Groups** (with a standalone circular Settings button), crisp blur-free additive timeline with Most Replayed heatmap, cursor-reactive Fresnel highlights, and a quick **Pin (`📌`)** button.
+- **Synergy Combo with [KiraDan](https://github.com/AleX10019/youtube-danmaku):** Launching a comment from **KiraDan** sends a luminous liquid shockwave across the glass bar that physically ripples and bounces every control icon along its path.
+- **Clean Inspector Popup, Profiles & Verified Updater:** Minimal dark inspector UI with live WebGL preview, custom profiles (JSON Import/Export), 5 languages (**Tiếng Việt, English, 日本語, 中文, 한국어**), automatic GitHub Release notifications, and 1-click Windows `Update.bat` with SHA-256 verification.
+
+---
+
+## Quick Guide to New Features / Hướng dẫn nhanh tính năng mới
+
+### 1. Arrange Control Bar Layout / Sắp xếp bố cục thanh điều khiển
+- Open YouTube's **Settings (`⚙️`)** menu on the video and turn on **Arrange layout / Sắp xếp bố cục** (or toggle it in the popup's **Layout / Bố cục** tab).
+- **Pull strongly (`~400px`)** on any control capsule to pop it free, then move it anywhere across the left or right bar — neighboring capsules bounce aside automatically to open a slot.
+- **Move Play/Pause between Center & Bottom:** Pull the center Play/Pause button strongly down to the bottom-left bar to dock it there (or pull the bottom Play button high up to the center of the video to restore center controls). The popup setting syncs automatically.
+- Click **`↺`** next to the toggle in `⚙️` (or **Reset / Đặt lại** in the popup) anytime to restore the default layout. Save your favorite layouts inside the **Profiles / Hồ sơ** tab.
+
+> *Mở menu **Cài đặt (`⚙️`)** trên video → bật **Sắp xếp bố cục** → **kéo giữ mạnh ra xa** để bật tách khối và di chuyển sang vị trí mới (các khối xung quanh tự nẩy tránh chỗ). Bạn cũng có thể kéo mạnh nút **Phát/Tạm dừng** từ giữa video xuống góc trái thanh dưới (hoặc kéo ngược từ thanh dưới lên giữa video) — cài đặt sẽ tự đồng bộ và lưu được theo từng **Hồ sơ**.*
+
+### 2. Liquid Glass Subtitles & Size Slider / Phụ đề Liquid Glass & Chỉnh cỡ chữ
+- Enable or disable **Subtitles (CC) / Phụ đề (CC)** in the popup's **Layout / Bố cục** tab.
+- To resize subtitles live, open **`⚙️ → Subtitles/CC (Phụ đề)`** on YouTube and drag the **Subtitle size / Cỡ chữ phụ đề** slider at the bottom of the language list (*double-click the label to reset to 100%*).
+
+> *Bật/tắt tại tab **Bố cục → Phụ đề (CC)**. Khi muốn đổi cỡ chữ, mở **`⚙️ → Phụ đề`** ngay trên video và kéo thanh **Cỡ chữ phụ đề** ở cuối danh sách (bấm đúp chữ để đưa nhanh về 100%).*
+
+### 3. Frame Sync (V-Sync) / Đồng bộ khung hình (V-Sync)
+- In **Layout → Frame sync (V-Sync) / Bố cục → Đồng bộ khung hình (V-Sync)**:
+  - **Display refresh rate / Tần số quét màn hình:** Full monitor V-Sync (60/120/144/240Hz) for ultra-fluid animations and cursor lighting, automatically sleeping at `0%` GPU/CPU when hidden.
+  - **Match video FPS / Theo FPS video:** Locks rendering 1:1 to the video's native frame rate (24/30/60fps) for maximum GPU & battery efficiency.
+
+### 4. Quick Pin & Stay-Open Quality / Ghim thanh & Đổi chất lượng nhanh
+- Click the **Pin (`📌`)** button on the video control bar to keep the bar visible while automatically hiding the timeline when not hovering.
+- In **`⚙️ → Quality (Chất lượng)`**, clicking any resolution switches quality immediately while keeping the menu open so you can compare options effortlessly.
 
 ---
 
@@ -29,13 +56,13 @@ Google Chrome extension (Manifest V3) that brings an **iOS 27-inspired real-time
 2. Open `chrome://extensions` in **Google Chrome**.
 3. Turn on **Developer mode** (Chế độ nhà phát triển).
 4. Click **Load unpacked** (Tải tiện ích đã giải nén) and select the extracted folder.
-5. Open any YouTube video and click the extension icon to customize live.
+5. Open any YouTube video and click the **KiraGlass** icon to customize live.
 
 ## Updating / Cập nhật bản mới
 
 When a new version is available, the extension icon shows a **`NEW`** badge:
 
-- **Windows (1-Click):** Double-click **`Update.bat`** inside the extension folder, then click **Reload** in `chrome://extensions`.
+- **Windows (1-Click):** Double-click **`Update.bat`** inside the extension folder, then click **Reload** on **KiraGlass** in `chrome://extensions`.
 - **macOS / Linux / Manual:** Download the latest `.zip` from Releases, extract over the existing folder, and click **Reload**.
 
 ---

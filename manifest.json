@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "YouTube Liquid Glass",
-  "version": "1.4",
-  "description": "Real-time WebGL Liquid Glass UI for YouTube player controls with glass refraction, Gaussian blur, Fresnel highlights, and deep customization.",
+  "name": "KiraGlass",
+  "version": "2.0",
+  "description": "KiraGlass brings real-time WebGL Liquid Glass UI to the YouTube video player with live refraction, Fresnel lighting, metaball morphing, elastic physics, and custom profiles.",
   "homepage_url": "https://github.com/AleX10019/youtube-liquid-glass-extension",
   "permissions": [
     "storage",
@@ -21,7 +21,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "YouTube Liquid Glass",
+    "default_title": "KiraGlass",
     "default_popup": "popup/popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
@@ -30,6 +30,17 @@
     }
   },
   "content_scripts": [
+    {
+      "matches": [
+        "*://*.youtube.com/*"
+      ],
+      "js": [
+        "src/quality-bridge.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN",
+      "all_frames": true
+    },
     {
       "matches": [
         "*://*.youtube.com/*"
