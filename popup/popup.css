@@ -1065,6 +1065,8 @@ input[type="color"]::-webkit-color-swatch {
   background: var(--accent-hover);
 }
 
+.control-row[hidden],
+.perf-col[hidden],
 .update-dl-btn[hidden],
 .update-hint[hidden] {
   display: none;

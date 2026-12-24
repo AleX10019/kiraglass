@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "KiraGlass",
-  "version": "2.0",
+  "version": "2.1",
   "description": "KiraGlass brings real-time WebGL Liquid Glass UI to the YouTube video player with live refraction, Fresnel lighting, metaball morphing, elastic physics, and custom profiles.",
   "homepage_url": "https://github.com/AleX10019/kiraglass",
   "permissions": [
@@ -29,6 +29,16 @@
       "128": "icons/icon128.png"
     }
   },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "assets/sfx/*"
+      ],
+      "matches": [
+        "*://*.youtube.com/*"
+      ]
+    }
+  ],
   "content_scripts": [
     {
       "matches": [

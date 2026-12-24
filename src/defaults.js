@@ -6,7 +6,9 @@
     language: 'vi',            // 'vi' | 'en' | 'ja' | 'zh' | 'ko'
 
     // Core Liquid Glass WebGL params
-    blurRadiusPx: 6,           // 0 .. 40 (Gaussian blur radius in CSS px)
+    glassStyle: 'liquid',      // 'liquid' (Liquid Glass chuẩn) | 'blur' (Blur chuẩn YouTube) | 'clear' (Trong suốt cho máy yếu)
+    clearDarkness: 0.42,       // 0 .. 0.90 (Opacity / darkness of translucent pill in Clear mode)
+    blurRadiusPx: 8,           // 0 .. 40 (Gaussian blur radius in CSS px)
     edgeMapStart: 0.9,         // 0 .. 1 (portion of border radius where refraction starts)
     edgeMapMaxPx: 0,           // 0 .. 120 (0 = unlimited opposite-edge raymarch cap)
     refractionStrength: 1.12,  // 0 .. 2.0 (multiplier on q mapping curve)
@@ -35,7 +37,7 @@
     pinControlBar: false,      // Keep bottom video control bar pinned & visible even when not hovering
     layoutEdit: false,         // Enable pull-to-detach iPhone-style layout arrangement on player bar
     customLayout: { leftOrder: [], rightOrder: [] }, // Per-profile custom slot ordering for control bar
-    subtitleScale: 1.0,        // 0.6 .. 1.8 (custom font scale for Liquid Glass subtitles)
+    subtitleScale: 1.2,        // 0.6 .. 1.8 (custom font scale for Liquid Glass subtitles)
 
     // Target YouTube control shapes
     targets: {
@@ -50,15 +52,17 @@
 
     // Performance & Quality
     blurDownscale: 0.5,        // 0.5 (fast) | 1.0 (ultra sharp blur)
-    maxDpr: 2,                 // 1 | 1.5 | 2
-    renderSyncMode: 'screen'   // 'screen' (Display V-Sync) | 'video' (Video FPS V-Sync)
+    maxDpr: 1,                 // 1 | 1.5 | 2
+    renderSyncMode: 'video'    // 'screen' (Display V-Sync) | 'video' (Video FPS V-Sync)
   };
 
   const PRESETS = {
     default: {
       name: 'Default',
       values: {
-        blurRadiusPx: 6,
+        glassStyle: 'liquid',
+        clearDarkness: 0.42,
+        blurRadiusPx: 8,
         edgeMapStart: 0.9,
         edgeMapMaxPx: 0,
         refractionStrength: 1.12,
@@ -80,7 +84,11 @@
         rightControlsMode: 'grouped',
         pinControlBar: false,
         layoutEdit: false,
-        customLayout: { leftOrder: [], rightOrder: [] }
+        customLayout: { leftOrder: [], rightOrder: [] },
+        subtitleScale: 1.2,
+        blurDownscale: 0.5,
+        maxDpr: 1,
+        renderSyncMode: 'video'
       }
     }
   };
@@ -148,6 +156,10 @@
       language: ['vi', 'en', 'ja', 'zh', 'ko'].includes(src.language)
         ? src.language
         : DEFAULT_SETTINGS.language,
+      glassStyle: ['liquid', 'blur', 'clear'].includes(src.glassStyle)
+        ? src.glassStyle
+        : DEFAULT_SETTINGS.glassStyle,
+      clearDarkness: clamp(src.clearDarkness, 0, 0.9, DEFAULT_SETTINGS.clearDarkness),
       blurRadiusPx: clamp(src.blurRadiusPx, 0, 40, DEFAULT_SETTINGS.blurRadiusPx),
       edgeMapStart: clamp(src.edgeMapStart, 0, 1, DEFAULT_SETTINGS.edgeMapStart),
       edgeMapMaxPx: clamp(src.edgeMapMaxPx, 0, 120, DEFAULT_SETTINGS.edgeMapMaxPx),

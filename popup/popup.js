@@ -57,6 +57,7 @@
   const profileFeedback = document.getElementById('profileFeedback');
 
   const SLIDERS = [
+    { key: 'clearDarkness', fmt: (v) => `${Math.round(v * 100)}%` },
     { key: 'blurRadiusPx', fmt: (v) => `${Math.round(v)} px` },
     { key: 'edgeMapStart', fmt: (v) => v.toFixed(2) },
     { key: 'refractionStrength', fmt: (v) => v.toFixed(2) },
@@ -671,7 +672,21 @@
     syncSegmented('blendMode', settings.blendMode);
     syncSegmented('blurDownscale', settings.blurDownscale);
     syncSegmented('maxDpr', settings.maxDpr);
+    syncSegmented('glassStyle', settings.glassStyle);
     syncSegmented('renderSyncMode', settings.renderSyncMode);
+
+    // Show/hide optical & blur controls dynamically based on active Glass Style (Liquid / Blur / Clear)
+    const activeGlassMode = settings.glassStyle || 'liquid';
+    for (const el of document.querySelectorAll('[data-glass-req]')) {
+      const req = el.dataset.glassReq;
+      if (req === 'liquid') {
+        el.hidden = activeGlassMode !== 'liquid';
+      } else if (req === 'blur') {
+        el.hidden = activeGlassMode === 'clear';
+      } else if (req === 'clear') {
+        el.hidden = activeGlassMode !== 'clear';
+      }
+    }
 
     // Preset & custom profile chips highlight
     renderQuickProfileChips();
@@ -745,7 +760,13 @@
           ? tr('optBlendScreen')
           : tr('optBlendNormal');
     const posLabel = cfg.playButtonPosition === 'center' ? tr('summaryPosCenter') : tr('summaryPosBottom');
-    return `Blur ${Math.round(cfg.blurRadiusPx)}px · Edge ${cfg.edgeMapStart.toFixed(2)} · ${blendLabel} ${Math.round(cfg.iconOpacity * 100)}% · ${posLabel}`;
+    if (cfg.glassStyle === 'clear') {
+      return `${tr('optGlassClear')} ${Math.round((cfg.clearDarkness ?? 0.42) * 100)}% · ${blendLabel} ${Math.round(cfg.iconOpacity * 100)}% · ${posLabel}`;
+    }
+    if (cfg.glassStyle === 'blur') {
+      return `${tr('optGlassBlur')} ${Math.round(cfg.blurRadiusPx)}px · ${blendLabel} ${Math.round(cfg.iconOpacity * 100)}% · ${posLabel}`;
+    }
+    return `${tr('optGlassLiquid')} · Blur ${Math.round(cfg.blurRadiusPx)}px · ${blendLabel} ${Math.round(cfg.iconOpacity * 100)}% · ${posLabel}`;
   }
 
   function applyProfileById(id) {
@@ -1224,7 +1245,10 @@
     bindSegmented('maxDpr', (s, v) => {
       s.maxDpr = Number(v);
     });
-    bindSegmented('renderSyncMode', (s, v) => {
+    bindSegmented('glassStyle', (s, v) => {
+    s.glassStyle = ['liquid', 'blur', 'clear'].includes(v) ? v : 'liquid';
+  });
+  bindSegmented('renderSyncMode', (s, v) => {
       s.renderSyncMode = v === 'video' ? 'video' : 'screen';
     });
 

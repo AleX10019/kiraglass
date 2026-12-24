@@ -118,13 +118,32 @@
       <div class="tab-panel active" data-panel="optics">
         <div class="control-row">
           <div class="control-head">
+            <label data-i18n="lblGlassStyle">Kiểu kính hiển thị</label>
+          </div>
+          <div class="segmented" id="glassStyle">
+            <button type="button" class="seg-btn" data-value="liquid" data-i18n="optGlassLiquid">Liquid Glass</button>
+            <button type="button" class="seg-btn" data-value="blur" data-i18n="optGlassBlur">Blur chuẩn</button>
+            <button type="button" class="seg-btn" data-value="clear" data-i18n="optGlassClear">Trong suốt</button>
+          </div>
+        </div>
+
+        <div class="control-row" data-glass-req="clear">
+          <div class="control-head">
+            <label for="clearDarkness" data-i18n="lblClearDarkness">Độ tối khối nền</label>
+            <span class="val" id="val_clearDarkness">42%</span>
+          </div>
+          <input type="range" id="clearDarkness" min="0" max="0.9" step="0.01" />
+        </div>
+
+        <div class="control-row" data-glass-req="blur">
+          <div class="control-head">
             <label for="blurRadiusPx" data-i18n="lblBlurRadius">Blur Radius (Làm mờ)</label>
             <span class="val" id="val_blurRadiusPx">4 px</span>
           </div>
           <input type="range" id="blurRadiusPx" min="0" max="40" step="1" />
         </div>
 
-        <div class="control-row">
+        <div class="control-row" data-glass-req="liquid">
           <div class="control-head">
             <label for="edgeMapStart" data-i18n="lblEdgeRefraction">Edge Refraction (Vùng khúc xạ viền)</label>
             <span class="val" id="val_edgeMapStart">0.85</span>
@@ -132,7 +151,7 @@
           <input type="range" id="edgeMapStart" min="0" max="1" step="0.01" />
         </div>
 
-        <div class="control-row">
+        <div class="control-row" data-glass-req="liquid">
           <div class="control-head">
             <label for="refractionStrength" data-i18n="lblRefractionStrength">Refraction Strength (Độ cong thấu kính)</label>
             <span class="val" id="val_refractionStrength">1.00</span>
@@ -140,7 +159,7 @@
           <input type="range" id="refractionStrength" min="0" max="2" step="0.02" />
         </div>
 
-        <div class="control-row">
+        <div class="control-row" data-glass-req="liquid">
           <div class="control-head">
             <label for="edgeCurvePower" data-i18n="lblLensCurvature">Lens Curvature (Độ gắt mép kính)</label>
             <span class="val" id="val_edgeCurvePower">0.25</span>
@@ -148,7 +167,7 @@
           <input type="range" id="edgeCurvePower" min="0.15" max="1" step="0.01" />
         </div>
 
-        <div class="control-row">
+        <div class="control-row" data-glass-req="liquid">
           <div class="control-head">
             <label for="edgeMapMaxPx" data-i18n="lblEdgeMapCap">Edge Map Cap (Giới hạn dịch chuyển)</label>
             <span class="val" id="val_edgeMapMaxPx">Tự động</span>
@@ -156,7 +175,7 @@
           <input type="range" id="edgeMapMaxPx" min="0" max="120" step="2" />
         </div>
 
-        <div class="control-row">
+        <div class="control-row" data-glass-req="liquid">
           <div class="control-head">
             <label for="chromaticAberration" data-i18n="lblChromaticAberration">Chromatic Aberration (Tán sắc RGB)</label>
             <span class="val" id="val_chromaticAberration">1.4 px</span>
@@ -186,7 +205,7 @@
           <input type="range" id="tintOpacity" min="0" max="0.75" step="0.01" />
         </div>
 
-        <div class="control-row">
+        <div class="control-row" data-glass-req="blur">
           <div class="control-head">
             <label for="saturation" data-i18n="lblSaturation">Vibrancy / Saturation (Độ rực màu)</label>
             <span class="val" id="val_saturation">130%</span>
@@ -194,7 +213,7 @@
           <input type="range" id="saturation" min="0.5" max="2.2" step="0.05" />
         </div>
 
-        <div class="control-row">
+        <div class="control-row" data-glass-req="blur">
           <div class="control-head">
             <label for="brightness" data-i18n="lblBrightness">Brightness (Độ sáng qua kính)</label>
             <span class="val" id="val_brightness">102%</span>
@@ -336,7 +355,7 @@
         </div>
 
         <div class="perf-row">
-          <div class="perf-col">
+          <div class="perf-col" data-glass-req="blur">
             <div class="perf-label" data-i18n="lblBlurQuality">Chất lượng Blur</div>
             <div class="segmented" id="blurDownscale">
               <button type="button" class="seg-btn" data-value="0.5" data-i18n="optBlurFast">Nhanh</button>

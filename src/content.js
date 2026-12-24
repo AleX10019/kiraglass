@@ -10,6 +10,66 @@
 
   let currentSettings = mergeSettings(DEFAULT_SETTINGS);
   const controllers = new Map(); // playerEl -> PlayerGlassController
+  const VIDEO_AUDIO_BOOST = new WeakMap(); // HTMLVideoElement -> { ctx, source, gain }
+
+  function setVideoAudioBoostGain(video, gainVal) {
+    if (!video) return;
+    const clamped = Math.max(1.0, Math.min(2.0, Number(gainVal) || 1.0));
+    let rec = VIDEO_AUDIO_BOOST.get(video);
+    if (!rec) {
+      if (clamped <= 1.001) return; // Lazy-init Web Audio ONLY when user boosts > 100%
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      try {
+        const ctx = new AudioCtx();
+        const source = ctx.createMediaElementSource(video);
+        const gain = ctx.createGain();
+        gain.gain.value = clamped;
+        source.connect(gain);
+        gain.connect(ctx.destination);
+        rec = { ctx, source, gain };
+        VIDEO_AUDIO_BOOST.set(video, rec);
+      } catch (err) {
+        console.warn('[KiraGlass] Audio boost init failed:', err);
+        return;
+      }
+    }
+    try {
+      if (rec.ctx && rec.ctx.state === 'suspended') {
+        rec.ctx.resume().catch(() => {});
+      }
+      if (rec.gain && rec.ctx) {
+        rec.gain.gain.setTargetAtTime(clamped, rec.ctx.currentTime, 0.015);
+      }
+    } catch (_err) { /* ignore */ }
+  }
+
+  let volMaxSfxAudio = null;
+
+  function ensureVolumeMaxSfx() {
+    if (volMaxSfxAudio) return volMaxSfxAudio;
+    if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.getURL !== 'function') return null;
+    try {
+      const a = new Audio(chrome.runtime.getURL('assets/sfx/volume-max-shake.wav'));
+      a.preload = 'auto';
+      a.volume = 1.0; // Keep user's designed audio at 100% exact original volume
+      volMaxSfxAudio = a;
+      return a;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function playVolumeMaxSfx() {
+    const a = ensureVolumeMaxSfx();
+    if (!a) return;
+    try {
+      a.volume = 1.0;
+      a.currentTime = 0;
+      const p = a.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (_err) { /* ignore */ }
+  }
 
   function persistSettingsPatch(patch) {
     currentSettings = mergeSettings({ ...currentSettings, ...patch });
@@ -368,6 +428,37 @@
       this.lastSnapshotMs = 0;
       this.lastVolMorphActive = false;
       this.captionPointerDragging = false;
+      this.isTimelineScrubbing = false;
+      this.scrubEndUntil = 0;
+      this.scrubSyncTimers = [];
+      this.wasFineScrubbing = false;
+      this.fineScrubEl = null;
+      this.lastFineScrubPollMs = 0;
+      this.lastFineScrubResult = false;
+      this.lastBlurUploadMs = 0;
+      this.danmakuToggleAnimUntil = 0;
+      this.volHold = null;
+      this.volBoostEl = null;
+      this.volBoostOpen = false;
+      this.volBoostClosing = false;
+      this.volBoostU = 0;
+      this.volBoostVel = 0;
+      this.volBoostSnapped = false;
+      this.volBoostPct = 100;
+      this.volBoostDragging = false;
+      this.volBoostEntered = false;
+      this.volBoostArmAtMs = 0;
+      this.volBoostLeaveTimer = 0;
+      this.volBoostOrigin = null;
+      this.volBoostShakeStartMs = 0;
+      this.lastVolShakeMs = 0;
+      this.volBoostStretch = {
+        tx: 0, vtx: 0, targetTx: 0,
+        sx: 0, vsx: 0, targetSx: 0,
+        sy: 0, vsy: 0, targetSy: 0
+      };
+      this.volSliderDrag = null;
+      this.isApplyingVolBoost = false;
       this.popupMorph = {
         initialized: false,
         lastLeft: 0, lastRight: 0, lastTop: 0, lastBottom: 0,
@@ -623,6 +714,51 @@
           return;
         }
         const inPlayer = Boolean(target && this.playerEl.contains(target));
+        // Collapse click-expanded normal volume slider when clicking outside .ytp-volume-area (with elastic close kick!)
+        const expVolArea = this.chromeControls && this.chromeControls.querySelector('.ytp-volume-area.yt-lg-vol-expanded');
+        if (expVolArea && (!target || !expVolArea.contains(target))) {
+          expVolArea.classList.remove('yt-lg-vol-expanded');
+          const vsp = this.getOrCreateSpring(expVolArea);
+          if (!vsp.pressed) {
+            vsp.vel += 1.45;
+            vsp.vsx -= 0.42;
+            vsp.vsy += 0.26;
+            vsp.vtx -= 44;
+          }
+          this.layoutDirty = true;
+          this.markDirty(46);
+          this.ensureLoop();
+        }
+        if (this.volBoostEl && this.volBoostEl.isConnected) {
+          if (target && this.volBoostEl.contains(target)) {
+            return;
+          }
+          const isMuteBtn = Boolean(
+            inPlayer &&
+            typeof target.closest === 'function' &&
+            target.closest('.ytp-mute-button')
+          );
+          if (!isMuteBtn) {
+            this.closeVolumeBoostPanel();
+          }
+        }
+        if (
+          inPlayer &&
+          typeof target.closest === 'function' &&
+          target.closest('.ytp-progress-bar-container, .ytp-scrubber-container, .ytp-fine-scrubbing-container, .ytp-fine-scrubbing-thumbnails, .ytp-fine-scrubbing-scrubber, .ytp-fine-scrubbing-overlay, .ytp-fine-scrubbing-edu')
+        ) {
+          this.isTimelineScrubbing = true;
+          this.layoutDirty = true;
+          if (this.tooltipTilt.wasVisible && this.tooltipTilt.el) {
+            this.cancelPopupTransform(this.tooltipTilt.el);
+            this.tooltipTilt.wasVisible = false;
+            this.tooltipTilt.el = null;
+          }
+          updatePointerPos(e);
+          this.markDirty(24);
+          this.ensureLoop();
+          return;
+        }
         const inContext = Boolean(
           !inPlayer &&
           this.activeContextEl &&
@@ -665,11 +801,86 @@
         sp.targetRz = 0;
         sp.targetPulse = 0.86;
         this.pressedPillEl = pillEl;
+        // Normal 0%..100% volume slider overscroll liquid stretch when pulled past 0% or 100%!
+        const volSlider = inPlayer && typeof target.closest === 'function'
+          ? target.closest('.ytp-volume-slider, .ytp-volume-panel')
+          : null;
+        if (volSlider && pillEl && pillEl.classList.contains('ytp-volume-area')) {
+          const sr = volSlider.getBoundingClientRect();
+          this.volSliderDrag = {
+            pillEl,
+            left: sr.left,
+            right: sr.right,
+            maxOver: 0
+          };
+        }
+        // Press & hold Volume icon (0.5s) -> squeeze animation -> expand Normalize Unlock 200% boost panel
+        const muteBtn = inPlayer && typeof target.closest === 'function' ? target.closest('.ytp-mute-button') : null;
+        if (muteBtn && !isSlider) {
+          this.volHold = {
+            active: true,
+            triggered: false,
+            startMs: performance.now(),
+            startX: e.clientX,
+            startY: e.clientY,
+            btn: muteBtn,
+            pillEl
+          };
+          muteBtn.classList.add('yt-lg-vol-holding');
+          muteBtn.style.setProperty('--yt-lg-hold-p', '0');
+        }
         this.markDirty(36);
         this.ensureLoop();
       };
       this.onPillPointerMove = (e) => {
         if (!currentSettings.enabled) return;
+        if (this.isTimelineScrubbing) {
+          updatePointerPos(e);
+          this.layoutDirty = true;
+          this.markDirty(12);
+          this.ensureLoop();
+          return;
+        }
+        if (this.volSliderDrag) {
+          const vd = this.volSliderDrag;
+          const sp = this.pillSprings.get(vd.pillEl);
+          if (sp) {
+            updatePointerPos(e);
+            const over = e.clientX > vd.right
+              ? (e.clientX - vd.right)
+              : (e.clientX < vd.left ? (e.clientX - vd.left) : 0);
+            const absOver = Math.abs(over);
+            vd.maxOver = Math.max(vd.maxOver, absOver);
+            if (absOver > 1) {
+              const sign = over > 0 ? 1 : -1;
+              const pull = Math.tanh(absOver / 58);
+              sp.targetTx = sign * 16 * pull;
+              sp.targetTy = 0;
+              sp.targetSx = 0.20 * pull;
+              sp.targetSy = -0.095 * pull;
+              sp.target = 0.98 + 0.04 * pull;
+              sp.targetPulse = 0.55 + 0.45 * pull;
+              sp.targetGlowX = e.clientX;
+              sp.targetGlowY = e.clientY;
+            } else {
+              sp.targetTx = 0;
+              sp.targetTy = 0;
+              sp.targetSx = 0;
+              sp.targetSy = 0;
+              sp.target = 0.985;
+              sp.targetPulse = 0.35;
+            }
+            this.markDirty(14);
+            this.ensureLoop();
+          }
+          return;
+        }
+        if (this.volHold && this.volHold.active && !this.volHold.triggered) {
+          const hDist = Math.hypot(e.clientX - this.volHold.startX, e.clientY - this.volHold.startY);
+          if (hDist > 16) {
+            this.cancelVolumeHold();
+          }
+        }
         if (this.detachedDrag) {
           updatePointerPos(e);
           const drag = this.detachedDrag;
@@ -750,10 +961,129 @@
         this.ensureLoop();
       };
       this.onPillPointerUp = (e) => {
+        if (this.volSliderDrag) {
+          const vd = this.volSliderDrag;
+          this.volSliderDrag = null;
+          const sp = this.pillSprings.get(vd.pillEl);
+          if (sp) {
+            sp.pressed = false;
+            sp.target = 1.0;
+            sp.targetTx = 0;
+            sp.targetTy = 0;
+            sp.targetSx = 0;
+            sp.targetSy = 0;
+            sp.targetPulse = 0;
+            if (vd.maxOver > 6) {
+              sp.vel = Math.max(sp.vel, 1.45 * Math.min(1, vd.maxOver / 45));
+            }
+          }
+          if (this.pressedPillEl === vd.pillEl) {
+            this.pressedPillEl = null;
+          }
+          this.markDirty(48);
+          this.ensureLoop();
+        }
+        if (this.volHold) {
+          const vh = this.volHold;
+          const wasShortTap = Boolean(
+            vh.active &&
+            !vh.triggered &&
+            e &&
+            e.type === 'pointerup' &&
+            (performance.now() - vh.startMs) < 480 &&
+            Math.hypot(e.clientX - vh.startX, e.clientY - vh.startY) <= 12
+          );
+          this.cancelVolumeHold();
+          // Click-to-toggle normal volume slider (replaces hover auto-expand & mute-on-click):
+          // Tap to expand, tap again to collapse cleanly with elastic bounce without muting!
+          if (wasShortTap && !this.volBoostOpen && vh.btn && vh.btn.isConnected) {
+            const volArea = vh.btn.closest('.ytp-volume-area');
+            if (volArea) {
+              const nowExpanded = volArea.classList.toggle('yt-lg-vol-expanded');
+              this.suppressClickUntil = performance.now() + 280;
+              const vsp = this.getOrCreateSpring(volArea);
+              if (nowExpanded) {
+                vsp.vel = Math.max(vsp.vel, 1.55);
+                vsp.vsx += 0.36;
+                vsp.vsy -= 0.18;
+              } else {
+                vsp.vel = Math.max(vsp.vel, 1.75);
+                vsp.vsx -= 0.48;
+                vsp.vsy += 0.28;
+                vsp.vtx -= 52;
+              }
+              this.layoutDirty = true;
+              this.markDirty(52);
+              this.ensureLoop();
+            }
+          }
+        }
+        if (this.isTimelineScrubbing) {
+          this.isTimelineScrubbing = false;
+          this.scrubEndUntil = performance.now() + 450;
+          this.layoutDirty = true;
+          for (const tid of this.scrubSyncTimers) window.clearTimeout(tid);
+          this.scrubSyncTimers = [];
+          const delays = [40, 160, 360];
+          for (let i = 0; i < delays.length; i++) {
+            this.scrubSyncTimers.push(window.setTimeout(() => {
+              if (this.disposed || !currentSettings.enabled) return;
+              this.layoutDirty = true;
+              this.cachedSnapshot = null;
+              if (this.isSleeping && !this.playerEl.classList.contains('ytp-autohide')) {
+                this.wakeFromSleep();
+              }
+              this.markDirty(18);
+              this.ensureLoop();
+            }, delays[i]));
+          }
+          this.markDirty(30);
+          this.ensureLoop();
+        }
         if (this.captionPointerDragging) {
           this.captionPointerDragging = false;
           this.markDirty(24);
           this.ensureLoop();
+        }
+        if (this.volSliderDrag) {
+          const vd = this.volSliderDrag;
+          const sp = this.pillSprings.get(vd.pillEl);
+          if (sp) {
+            updatePointerPos(e);
+            const over = e.clientX > vd.right
+              ? (e.clientX - vd.right)
+              : (e.clientX < vd.left ? (e.clientX - vd.left) : 0);
+            const absOver = Math.abs(over);
+            vd.maxOver = Math.max(vd.maxOver, absOver);
+            if (absOver > 1) {
+              const sign = over > 0 ? 1 : -1;
+              const pull = Math.tanh(absOver / 58);
+              sp.targetTx = sign * 16 * pull;
+              sp.targetTy = 0;
+              sp.targetSx = 0.20 * pull;
+              sp.targetSy = -0.095 * pull;
+              sp.target = 0.98 + 0.04 * pull;
+              sp.targetPulse = 0.55 + 0.45 * pull;
+              sp.targetGlowX = e.clientX;
+              sp.targetGlowY = e.clientY;
+            } else {
+              sp.targetTx = 0;
+              sp.targetTy = 0;
+              sp.targetSx = 0;
+              sp.targetSy = 0;
+              sp.target = 0.985;
+              sp.targetPulse = 0.35;
+            }
+            this.markDirty(14);
+            this.ensureLoop();
+          }
+          return;
+        }
+        if (this.volHold && this.volHold.active && !this.volHold.triggered) {
+          const hDist = Math.hypot(e.clientX - this.volHold.startX, e.clientY - this.volHold.startY);
+          if (hDist > 16) {
+            this.cancelVolumeHold();
+          }
         }
         if (this.detachedDrag) {
           this.finishDetachedDrag(e);
@@ -802,7 +1132,17 @@
         }
       };
       this.onPillDragStart = (e) => {
-        if (this.pressedPillEl || this.detachedDrag) {
+        if (this.pressedPillEl || this.detachedDrag || this.isTimelineScrubbing) {
+          e.preventDefault();
+          return;
+        }
+        const target = e.target;
+        if (
+          target &&
+          this.playerEl.contains(target) &&
+          typeof target.closest === 'function' &&
+          target.closest('.ytp-progress-bar-container, .ytp-scrubber-container, .ytp-tooltip, .ytp-fine-scrubbing-container, .ytp-fine-scrubbing-thumbnails, .ytp-fine-scrubbing-scrubber, .ytp-fine-scrubbing-overlay, .ytp-fine-scrubbing-edu')
+        ) {
           e.preventDefault();
         }
       };
@@ -818,8 +1158,17 @@
       // video surface so only the center Liquid Glass buttons trigger Play/Pause/Seek.
       const INTERACTIVE_UI_SELECTOR = [
         '.yt-lg-center-controls',
+        '.yt-lg-volboost-panel',
         '.ytp-chrome-bottom',
         '.ytp-chrome-top',
+        '.ytp-progress-bar-container',
+        '.ytp-scrubber-container',
+        '.ytp-tooltip',
+        '.ytp-fine-scrubbing-container',
+        '.ytp-fine-scrubbing-thumbnails',
+        '.ytp-fine-scrubbing-scrubber',
+        '.ytp-fine-scrubbing-overlay',
+        '.ytp-fine-scrubbing-edu',
         '.ytp-popup',
         '.ytp-contextmenu',
         '.ytp-cued-thumbnail-overlay',
@@ -844,6 +1193,7 @@
         if (!this.playerEl.classList.contains('yt-lg-center-mode')) return;
         if (this.playerEl.classList.contains('unstarted-mode') || this.playerEl.classList.contains('ad-showing')) return;
         if (e.button !== 0) return;
+        if (this.isTimelineScrubbing || performance.now() < this.scrubEndUntil || this.isFineScrubbingActive()) return;
 
         const target = e.target;
         if (target && typeof target.closest === 'function' && target.closest(INTERACTIVE_UI_SELECTOR)) {
@@ -1008,6 +1358,39 @@
       };
       this.playerEl.addEventListener('yt-danmaku-launch', this.onDanmakuLaunch, { passive: true });
 
+      // Smooth elastic push/rebound sync when KiraDan toggles its comment composer bar ON/OFF
+      this.onDanmakuToggle = (e) => {
+        if (this.disposed || !currentSettings.enabled) return;
+        const vis = Boolean(e && e.detail && e.detail.visible);
+        this.wakeFromSleep();
+        this.danmakuToggleAnimUntil = performance.now() + 400;
+        this.layoutDirty = true;
+        this.cachedSnapshot = null;
+        const toggleBtn = this.chromeControls && this.chromeControls.querySelector('.ytdm-toggle');
+        const pillHost = toggleBtn
+          ? (toggleBtn.closest('[data-yt-lg-pill="1"]') || toggleBtn.closest('.ytp-right-controls-left') || toggleBtn.closest('.ytp-right-controls'))
+          : null;
+        if (pillHost) {
+          const sp = this.getOrCreateSpring(pillHost);
+          if (!sp.pressed) {
+            if (vis) {
+              sp.vel = Math.max(sp.vel, 1.35);
+              sp.vsx += 0.32;
+              sp.vsy -= 0.14;
+              sp.vtx -= 38;
+            } else {
+              sp.vel = Math.max(sp.vel, 1.55);
+              sp.vsx -= 0.36;
+              sp.vsy += 0.18;
+              sp.vtx += 46;
+            }
+          }
+        }
+        this.markDirty(48);
+        this.ensureLoop();
+      };
+      this.playerEl.addEventListener('yt-danmaku-toggle', this.onDanmakuToggle, { passive: true });
+
       this.popupChildObserver = new MutationObserver(() => {
         this.ensureSettingsObserver();
         this.ensureCaptionObserver();
@@ -1135,6 +1518,22 @@
       this.cachedSnapshot = null;
       if (currentSettings.enabled) {
         this.playerEl.classList.add('yt-lg-active');
+        const isClearStyle = currentSettings.glassStyle === 'clear';
+        this.playerEl.classList.toggle('yt-lg-glass-clear', isClearStyle);
+        if (isClearStyle) {
+          this.stopVideoFrameLoop();
+          if (this.renderer && typeof this.renderer.releaseVideoResources === 'function') {
+            this.renderer.releaseVideoResources();
+          }
+          if (this.popupRenderer && typeof this.popupRenderer.releaseVideoResources === 'function') {
+            this.popupRenderer.releaseVideoResources();
+          }
+          if (this.contextRenderer && typeof this.contextRenderer.releaseVideoResources === 'function') {
+            this.contextRenderer.releaseVideoResources();
+          }
+        } else if (!this.isSleeping && this.boundVideo) {
+          this.startVideoFrameLoop();
+        }
         this.playerEl.classList.toggle('yt-lg-popup-glass', Boolean(currentSettings.targets.settingsPopup));
         this.playerEl.classList.toggle('yt-lg-caption-glass', Boolean(currentSettings.targets.subtitles));
         this.playerEl.classList.toggle('yt-lg-pinned', Boolean(currentSettings.pinControlBar));
@@ -1195,7 +1594,10 @@
         this.removeDockIndicator();
         this.removeLayoutEditMenuItem();
         this.restoreNativeLayout(false);
-        this.playerEl.classList.remove('yt-lg-active', 'yt-lg-popup-glass', 'yt-lg-caption-glass', 'yt-lg-pinned', 'yt-lg-layout-edit', 'yt-lg-is-reordering', 'yt-lg-center-dragging', 'yt-lg-split-right', 'yt-lg-miniplayer', 'yt-lg-center-mode', 'yt-lg-center-hidden', 'yt-lg-has-captions', 'yt-lg-controls-exiting', 'yt-lg-controls-entering');
+        this.playerEl.classList.remove('yt-lg-active', 'yt-lg-glass-clear', 'yt-lg-popup-glass', 'yt-lg-caption-glass', 'yt-lg-pinned', 'yt-lg-layout-edit', 'yt-lg-is-reordering', 'yt-lg-center-dragging', 'yt-lg-split-right', 'yt-lg-miniplayer', 'yt-lg-center-mode', 'yt-lg-center-hidden', 'yt-lg-has-captions', 'yt-lg-controls-exiting', 'yt-lg-controls-entering', 'yt-lg-fine-scrubbing', 'yt-lg-volboost-open');
+        this.isTimelineScrubbing = false;
+        this.wasFineScrubbing = false;
+        this.destroyVolumeBoost(true);
         this.syncSplitSettingsButton(true);
         this.playerEl.style.removeProperty('--yt-lg-ui-opacity');
         this.playerEl.style.removeProperty('--yt-lg-ui-blend');
@@ -1229,6 +1631,79 @@
       const miniUi = this.playerEl.querySelector('.ytp-miniplayer-ui');
       if (miniUi && window.getComputedStyle(miniUi).display !== 'none') return true;
       return false;
+    }
+
+    isFineScrubbingActive() {
+      if (!this.playerEl) return false;
+      const cl = this.playerEl.classList;
+      if (
+        cl.contains('ytp-fine-scrubbing-active') ||
+        cl.contains('ytp-scrubbing-mode') ||
+        cl.contains('ytp-pull-to-full-scrubber') ||
+        cl.contains('ytp-fine-scrubbing-dragging')
+      ) {
+        this.lastFineScrubResult = true;
+        return true;
+      }
+      // Fast path: avoid per-frame querySelector/getComputedStyle/getBoundingClientRect when NOT scrubbing!
+      const now = performance.now();
+      const urgent = this.isTimelineScrubbing || this.wasFineScrubbing || now < this.scrubEndUntil;
+      if (!urgent && (now - this.lastFineScrubPollMs) < 260) {
+        return this.lastFineScrubResult;
+      }
+      this.lastFineScrubPollMs = now;
+      if (!this.fineScrubEl || !this.fineScrubEl.isConnected) {
+        this.fineScrubEl = this.playerEl.querySelector('.ytp-fine-scrubbing-container');
+      }
+      const fsEl = this.fineScrubEl;
+      if (fsEl && fsEl.style.display !== 'none') {
+        const fsCs = window.getComputedStyle(fsEl);
+        if (
+          fsCs.display !== 'none' &&
+          fsCs.visibility !== 'hidden' &&
+          Number.parseFloat(fsCs.opacity) > 0.02
+        ) {
+          const fsRect = fsEl.getBoundingClientRect();
+          if (fsRect.width > 40 && fsRect.height > 18) {
+            this.lastFineScrubResult = true;
+            return true;
+          }
+        }
+      }
+      if (
+        urgent &&
+        !cl.contains('ytp-autohide') &&
+        !cl.contains('unstarted-mode') &&
+        !this.controlsExit &&
+        !cl.contains('yt-lg-controls-entering') &&
+        this.chromeControls
+      ) {
+        const ccCs = window.getComputedStyle(this.chromeControls);
+        if (
+          ccCs.display === 'none' ||
+          ccCs.visibility === 'hidden' ||
+          (currentSettings.iconOpacity > 0.05 && Number.parseFloat(ccCs.opacity) <= 0.02)
+        ) {
+          this.lastFineScrubResult = true;
+          return true;
+        }
+      }
+      this.lastFineScrubResult = false;
+      return false;
+    }
+
+    getEffectiveBlurDownscale() {
+      if (currentSettings.glassStyle === 'clear') return 0;
+      // In Standard Blur mode (no edge refraction magnification!), 0.25x downscale gives 4x fewer pixels & 2x fewer taps
+      // with visually identical creamy Gaussian blur (~75-85% less GPU fill-rate), while keeping Liquid Glass 100% untouched!
+      if (
+        currentSettings.glassStyle === 'blur' &&
+        currentSettings.blurDownscale <= 0.5 &&
+        currentSettings.blurRadiusPx >= 4
+      ) {
+        return 0.25;
+      }
+      return currentSettings.blurDownscale;
     }
 
     ensurePopupCanvas() {
@@ -1724,6 +2199,9 @@
       for (const st of this.captionSlots) {
         if (st.winEl && st.winEl.isConnected) {
           st.winEl.classList.remove('yt-lg-caption-ghost');
+          st.winEl.style.translate = '';
+          st.winEl.style.scale = '';
+          st.winEl.style.transformOrigin = '';
         }
         if (!st.isRollup && st.textEl && st.textEl.isConnected) {
           st.textEl.style.transform = '';
@@ -1811,6 +2289,11 @@
         // Keep recent slot geometry for up to 550ms across brief silent gaps between subtitle lines so the next line morphs smoothly!
         this.captionSlots = this.captionSlots.filter((st) => {
           if (now - st.lastSeenMs < 550) return true;
+          if (st.winEl && st.winEl.isConnected) {
+            st.winEl.style.translate = '';
+            st.winEl.style.scale = '';
+            st.winEl.style.transformOrigin = '';
+          }
           if (!st.isRollup && st.textEl && st.textEl.isConnected) {
             st.textEl.style.transform = '';
           }
@@ -1834,6 +2317,9 @@
         const { win, textEl, rawText, isDragging, isRollup } = cand;
 
         // NEVER overwrite YouTube's own scroll transform on auto-generated rollup captions!
+        // Clear our individual translate/scale on `win` BEFORE measuring ground-truth rects so there is zero feedback!
+        if (win.style.translate) win.style.translate = '';
+        if (win.style.scale) win.style.scale = '';
         if (!isRollup && textEl.style.transform) textEl.style.transform = '';
 
         const winRect = win.getBoundingClientRect();
@@ -2466,8 +2952,8 @@
               this.popupCanvas.style.opacity = '';
               this.popupCanvas.classList.add('yt-lg-visible');
               this.lastPopupGeometrySig = '';
-              if (this.popupRenderer.updateSource(video, this.videoFrameId)) {
-                this.popupRenderer.resize(pW, pH, dpr, currentSettings.blurDownscale);
+              if (currentSettings.glassStyle === 'clear' || this.popupRenderer.updateSource(video, this.videoFrameId)) {
+                this.popupRenderer.resize(pW, pH, dpr, this.getEffectiveBlurDownscale(), currentSettings.glassStyle === 'clear');
                 this.popupRenderer.render({
                   dpr,
                   canvasRect: { left: pLeft, top: pTop, width: pW, height: pH },
@@ -2517,8 +3003,8 @@
             this.popupCanvas.style.opacity = alpha.toFixed(3);
             this.popupCanvas.classList.add('yt-lg-visible');
             this.lastPopupGeometrySig = '';
-            if (this.popupRenderer.updateSource(video, this.videoFrameId)) {
-              this.popupRenderer.resize(pW, pH, dpr, currentSettings.blurDownscale);
+            if (currentSettings.glassStyle === 'clear' || this.popupRenderer.updateSource(video, this.videoFrameId)) {
+              this.popupRenderer.resize(pW, pH, dpr, this.getEffectiveBlurDownscale(), currentSettings.glassStyle === 'clear');
               this.popupRenderer.render({
                 dpr,
                 canvasRect: { left: pLeft, top: pTop, width: pW, height: pH },
@@ -2733,11 +3219,12 @@
             const pW = Math.ceil(pill.width + MARGIN_PX * 2);
             const pH = Math.ceil(pill.height + MARGIN_PX * 2);
 
-            const pSig = `${pLeft},${pTop},${pW},${pH},${Math.round(pill.left * 2)},${Math.round(pill.top * 2)},${Math.round(pill.width * 2)},${Math.round(pill.height * 2)},${Math.round((pill.scaleX || 1) * 1000)},${Math.round((pill.scaleY || 1) * 1000)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
+            const pSig = `${currentSettings.glassStyle}|${Math.round((currentSettings.clearDarkness ?? 0.42) * 100)}|${pLeft},${pTop},${pW},${pH},${Math.round(pill.left * 2)},${Math.round(pill.top * 2)},${Math.round(pill.width * 2)},${Math.round(pill.height * 2)},${Math.round((pill.scaleX || 1) * 1000)},${Math.round((pill.scaleY || 1) * 1000)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
             const pGeomChanged = pSig !== this.lastPopupGeometrySig;
             if (pGeomChanged) changed = true;
 
-            if ((!hasRvfc && isPlaying) || videoChanged || pGeomChanged || this.dirtyFrames > 0) {
+            const isClearPopup = currentSettings.glassStyle === 'clear';
+            if ((!isClearPopup && ((!hasRvfc && isPlaying) || videoChanged)) || pGeomChanged || this.dirtyFrames > 0) {
               if (pGeomChanged) {
                 this.popupCanvas.style.left = `${pLeft - offsetRefRect.left}px`;
                 this.popupCanvas.style.top = `${pTop - offsetRefRect.top}px`;
@@ -2745,8 +3232,8 @@
                 this.popupCanvas.style.height = `${pH}px`;
                 this.lastPopupGeometrySig = pSig;
               }
-              if (this.popupRenderer.updateSource(video, this.videoFrameId)) {
-                this.popupRenderer.resize(pW, pH, dpr, currentSettings.blurDownscale);
+              if (isClearPopup || this.popupRenderer.updateSource(video, this.videoFrameId)) {
+                this.popupRenderer.resize(pW, pH, dpr, this.getEffectiveBlurDownscale(), isClearPopup);
                 this.popupRenderer.render({
                   dpr,
                   canvasRect: { left: pLeft, top: pTop, width: pW, height: pH },
@@ -2858,7 +3345,8 @@
           const cGeomChanged = cSig !== this.lastContextGeometrySig;
           if (cGeomChanged) changed = true;
 
-          if ((!hasRvfc && isPlaying) || videoChanged || cGeomChanged || this.dirtyFrames > 0) {
+          const isClearCtx = currentSettings.glassStyle === 'clear';
+          if ((!isClearCtx && ((!hasRvfc && isPlaying) || videoChanged)) || cGeomChanged || this.dirtyFrames > 0) {
             if (cGeomChanged) {
               this.contextCanvas.style.left = `${cLeft}px`;
               this.contextCanvas.style.top = `${cTop}px`;
@@ -2866,8 +3354,8 @@
               this.contextCanvas.style.height = `${cH}px`;
               this.lastContextGeometrySig = cSig;
             }
-            if (this.contextRenderer.updateSource(video, this.videoFrameId)) {
-              this.contextRenderer.resize(cW, cH, dpr, currentSettings.blurDownscale);
+            if (isClearCtx || this.contextRenderer.updateSource(video, this.videoFrameId)) {
+              this.contextRenderer.resize(cW, cH, dpr, this.getEffectiveBlurDownscale(), isClearCtx);
               this.contextRenderer.render({
                 dpr,
                 canvasRect: { left: cLeft, top: cTop, width: cW, height: cH },
@@ -4443,8 +4931,677 @@
       return Boolean(
         currentSettings.pinControlBar ||
         this.detachedDrag ||
+        this.volBoostOpen ||
         (this.playerEl && this.playerEl.classList.contains('ytdm-typing'))
       );
+    }
+
+    // =========================================================================
+    // Normalize Unlock — Hold Volume Icon 0.5s -> Squeeze -> Elastic 200% Boost
+    // =========================================================================
+
+    cancelVolumeHold() {
+      const vh = this.volHold;
+      if (!vh) return;
+      if (vh.btn && vh.btn.isConnected) {
+        vh.btn.classList.remove('yt-lg-vol-holding');
+        vh.btn.style.removeProperty('--yt-lg-hold-p');
+      }
+      this.volHold = null;
+    }
+
+    stepVolumeHold(now) {
+      const vh = this.volHold;
+      if (!vh || !vh.active || vh.triggered) return false;
+      const elapsed = Math.max(0, now - vh.startMs);
+      const p = Math.min(1, elapsed / 500);
+      const ease = p * p;
+
+      if (vh.btn && vh.btn.isConnected) {
+        vh.btn.style.setProperty('--yt-lg-hold-p', ease.toFixed(3));
+      }
+      if (vh.pillEl) {
+        const sp = this.getOrCreateSpring(vh.pillEl);
+        // Progressive hydraulic squeeze-in ("đang bị ép") while charging to 0.5s
+        sp.target = 1.0 - 0.17 * ease;
+        sp.targetSx = -0.10 * ease;
+        sp.targetSy = -0.17 * ease;
+        sp.targetTy = 3.5 * ease;
+        sp.targetPulse = 0.65 + 0.35 * ease;
+      }
+
+      if (elapsed >= 500) {
+        vh.triggered = true;
+        this.suppressClickUntil = now + 650;
+        if (vh.btn && vh.btn.isConnected) {
+          vh.btn.classList.remove('yt-lg-vol-holding');
+          vh.btn.style.removeProperty('--yt-lg-hold-p');
+        }
+        if (vh.pillEl) {
+          const sp = this.getOrCreateSpring(vh.pillEl);
+          sp.pressed = false;
+          sp.target = 1.0;
+          sp.targetTx = 0;
+          sp.targetTy = 0;
+          sp.targetSx = 0;
+          sp.targetSy = 0;
+          sp.targetPulse = 0;
+          sp.vel = Math.max(sp.vel, 3.2);
+          sp.vty -= 45;
+          sp.pulse = 1.0;
+        }
+        if (this.pressedPillEl === vh.pillEl) {
+          this.pressedPillEl = null;
+        }
+        this.volHold = null;
+        this.toggleVolumeBoostPanel();
+      }
+      return true;
+    }
+
+    syncVolBoostFromVideo(video) {
+      if (!video || this.isApplyingVolBoost) return;
+      if (video.muted) {
+        if (this.volBoostPct > 100) {
+          setVideoAudioBoostGain(video, 1.0);
+        }
+        this.volBoostPct = 0;
+      } else if (video.volume < 0.99) {
+        if (this.volBoostPct > 100) {
+          setVideoAudioBoostGain(video, 1.0);
+        }
+        this.volBoostPct = Math.round(video.volume * 100);
+      } else if (this.volBoostPct < 100) {
+        this.volBoostPct = Math.round(video.volume * 100);
+      }
+      this.updateVolumeBoostIconState();
+      if (this.volBoostEl && this.volBoostEl.isConnected) {
+        this.updateVolumeBoostUI();
+      }
+    }
+
+    updateVolumeBoostIconState() {
+      const muteBtn = this.chromeControls && this.chromeControls.querySelector('.ytp-mute-button');
+      if (muteBtn) {
+        muteBtn.classList.toggle('yt-lg-vol-boosted', this.volBoostPct > 100);
+        muteBtn.classList.toggle('yt-lg-vol-max', this.volBoostPct >= 200);
+      }
+    }
+
+    triggerVolumeMaxShake() {
+      const now = performance.now();
+      if (now - this.lastVolShakeMs < 460) return;
+      this.lastVolShakeMs = now;
+      // 3-collision elastic horizontal shudder directly on the Boost Liquid Glass panel + original haptic SFX!
+      this.volBoostShakeStartMs = now;
+      playVolumeMaxSfx();
+      this.markDirty(44);
+      this.ensureLoop();
+    }
+
+    applyVolumeBoostPercent(pct, fromDrag = false) {
+      const video = this.boundVideo || this.playerEl.querySelector('video.html5-main-video') || this.playerEl.querySelector('video');
+      const prevPct = this.volBoostPct;
+      const clamped = Math.max(0, Math.min(200, Math.round(pct)));
+      this.volBoostPct = clamped;
+      if (video) {
+        this.isApplyingVolBoost = true;
+        try {
+          if (clamped <= 100) {
+            setVideoAudioBoostGain(video, 1.0);
+            video.muted = clamped === 0;
+            video.volume = clamped / 100;
+          } else {
+            video.muted = false;
+            video.volume = 1.0;
+            setVideoAudioBoostGain(video, clamped / 100);
+          }
+        } catch (_err) { /* ignore */ }
+        this.isApplyingVolBoost = false;
+      }
+      if (clamped === 200 && (prevPct < 200 || fromDrag)) {
+        this.triggerVolumeMaxShake();
+      }
+      this.updateVolumeBoostIconState();
+      this.updateVolumeBoostUI();
+      this.markDirty(12);
+      this.ensureLoop();
+    }
+
+    updateVolumeBoostUI() {
+      const el = this.volBoostEl;
+      if (!el || !el.isConnected) return;
+      const pct = Math.max(0, Math.min(200, Math.round(this.volBoostPct)));
+      const isBoosted = pct > 100;
+      el.classList.toggle('is-boosted', isBoosted);
+      const normW = Math.min(100, pct);
+      const boostW = Math.max(0, pct - 100);
+      el.style.setProperty('--vb-norm', `${normW}%`);
+      el.style.setProperty('--vb-boost', `${boostW}%`);
+      el.style.setProperty('--vb-pos', `${(pct / 2).toFixed(2)}%`);
+    }
+
+    positionVolumeBoostPanel() {
+      const el = this.volBoostEl;
+      if (!el || !el.isConnected) return null;
+      const pRect = this.playerEl.getBoundingClientRect();
+      if (pRect.width < 120 || pRect.height < 90) return null;
+
+      const muteBtn = this.chromeControls && this.chromeControls.querySelector('.ytp-mute-button');
+      const volRect = muteBtn && muteBtn.isConnected ? muteBtn.getBoundingClientRect() : null;
+      const progEl = this.chromeBottom && this.chromeBottom.querySelector('.ytp-progress-bar-container');
+      const progRect = progEl && progEl.isConnected ? progEl.getBoundingClientRect() : null;
+
+      const panelW = el.offsetWidth || 268;
+      const panelH = el.offsetHeight || 72;
+
+      // Anchor directly above the timeline bar, expanding cleanly leftward from the Volume icon (clamped inside player!)
+      const anchorRight = volRect
+        ? (volRect.left - pRect.left) + volRect.width * 0.85
+        : Math.min(pRect.width - 14, panelW + 14);
+      let left = anchorRight - panelW;
+      left = Math.max(14, Math.min(pRect.width - panelW - 14, left));
+
+      const bottomEdge = progRect
+        ? (progRect.top - pRect.top) - 10
+        : (volRect ? (volRect.top - pRect.top) - 14 : pRect.height - 64);
+      const top = Math.max(12, Math.min(pRect.height - panelH - 12, bottomEdge - panelH));
+
+      el.style.left = `${left.toFixed(1)}px`;
+      el.style.top = `${top.toFixed(1)}px`;
+
+      this.volBoostOrigin = volRect
+        ? {
+            cx: volRect.left + volRect.width * 0.5,
+            cy: volRect.top + volRect.height * 0.5
+          }
+        : {
+            cx: pRect.left + left + panelW * 0.85,
+            cy: pRect.top + top + panelH + 24
+          };
+
+      return {
+        left: pRect.left + left,
+        top: pRect.top + top,
+        width: panelW,
+        height: panelH,
+        bottom: pRect.top + top + panelH
+      };
+    }
+
+    openVolumeBoostPanel() {
+      if (this.disposed || !currentSettings.enabled) return;
+      const video = this.boundVideo || this.playerEl.querySelector('video.html5-main-video') || this.playerEl.querySelector('video');
+      if (video && this.volBoostPct <= 100) {
+        this.volBoostPct = video.muted ? 0 : Math.round(video.volume * 100);
+      }
+
+      if (!this.volBoostEl || !this.volBoostEl.isConnected) {
+        const panel = document.createElement('div');
+        panel.className = 'yt-lg-volboost-panel';
+        panel.setAttribute('role', 'dialog');
+        panel.setAttribute('aria-label', i18nT('volBoostTitle'));
+        panel.innerHTML = `
+          <div class="yt-lg-volboost-slider-wrap">
+            <div class="yt-lg-volboost-track">
+              <div class="yt-lg-volboost-zone-normal"><div class="yt-lg-volboost-fill-normal"></div></div>
+              <div class="yt-lg-volboost-zone-boost"><div class="yt-lg-volboost-fill-boost"></div></div>
+            </div>
+            <div class="yt-lg-volboost-divider"></div>
+            <div class="yt-lg-volboost-thumb"></div>
+          </div>
+          <div class="yt-lg-volboost-warn">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 2.5L18 16.5H2L10 2.5Z"/>
+              <line x1="10" y1="8" x2="10" y2="12"/>
+              <circle cx="10" cy="14.4" r="0.65" fill="currentColor" stroke="none"/>
+            </svg>
+            <span class="yt-lg-volboost-warn-text"></span>
+          </div>
+        `;
+        panel.querySelector('.yt-lg-volboost-warn-text').textContent = i18nT('volBoostWarn');
+
+        const stopEvt = (ev) => {
+          ev.stopPropagation();
+        };
+        panel.addEventListener('click', stopEvt);
+        panel.addEventListener('dblclick', stopEvt);
+        panel.addEventListener('mousedown', stopEvt);
+
+        const sliderWrap = panel.querySelector('.yt-lg-volboost-slider-wrap');
+        const updateFromClientX = (clientX, isMove = false) => {
+          const sr = sliderWrap.getBoundingClientRect();
+          if (sr.width < 10) return;
+          const rawRatio = (clientX - sr.left) / sr.width;
+          const ratio = Math.max(0, Math.min(1, rawRatio));
+          let pct = Math.round(ratio * 200);
+          // Gentle magnetic detent right at 100% so landing on native unity gain is effortless
+          if (Math.abs(pct - 100) <= 3) pct = 100;
+          const overPx = clientX > sr.right
+            ? (clientX - sr.right)
+            : (clientX < sr.left ? (clientX - sr.left) : 0);
+          const bs = this.volBoostStretch;
+          if (Math.abs(overPx) > 1) {
+            const sign = overPx > 0 ? 1 : -1;
+            const pull = Math.tanh(Math.abs(overPx) / 68);
+            bs.targetTx = sign * 18 * pull;
+            bs.targetSx = 0.095 * pull;
+            bs.targetSy = -0.055 * pull;
+          } else {
+            bs.targetTx = 0;
+            bs.targetSx = 0;
+            bs.targetSy = 0;
+          }
+          const pushingPastMax = isMove && rawRatio >= 1.02;
+          this.applyVolumeBoostPercent(pct, pushingPastMax);
+        };
+
+        sliderWrap.addEventListener('pointerdown', (ev) => {
+          if (ev.button !== 0) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          this.volBoostEntered = true;
+          this.volBoostDragging = true;
+          panel.classList.add('is-dragging');
+          try { sliderWrap.setPointerCapture(ev.pointerId); } catch (_err) { /* ignore */ }
+          updateFromClientX(ev.clientX, false);
+        });
+        sliderWrap.addEventListener('pointermove', (ev) => {
+          if (!this.volBoostDragging) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          updateFromClientX(ev.clientX, true);
+        });
+        const endDrag = (ev) => {
+          if (!this.volBoostDragging) return;
+          this.volBoostDragging = false;
+          panel.classList.remove('is-dragging');
+          this.volBoostStretch.targetTx = 0;
+          this.volBoostStretch.targetSx = 0;
+          this.volBoostStretch.targetSy = 0;
+          this.markDirty(42);
+          this.ensureLoop();
+          try { sliderWrap.releasePointerCapture(ev.pointerId); } catch (_err) { /* ignore */ }
+          // If pointer released outside the panel, auto-collapse back into Volume icon smoothly
+          if (ev && typeof ev.clientX === 'number') {
+            const pr = panel.getBoundingClientRect();
+            const outside =
+              ev.clientX < pr.left - 4 || ev.clientX > pr.right + 4 ||
+              ev.clientY < pr.top - 4 || ev.clientY > pr.bottom + 4;
+            if (outside && this.volBoostOpen && !this.volBoostClosing) {
+              if (this.volBoostLeaveTimer) window.clearTimeout(this.volBoostLeaveTimer);
+              this.volBoostLeaveTimer = window.setTimeout(() => {
+                this.volBoostLeaveTimer = 0;
+                if (this.volBoostOpen && !this.volBoostClosing && !this.volBoostDragging) {
+                  this.closeVolumeBoostPanel();
+                }
+              }, 130);
+            }
+          }
+        };
+        sliderWrap.addEventListener('pointerup', endDrag);
+        sliderWrap.addEventListener('pointercancel', endDrag);
+        sliderWrap.addEventListener('wheel', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const step = ev.deltaY < 0 ? 5 : -5;
+          this.applyVolumeBoostPercent(this.volBoostPct + step, step > 0 && this.volBoostPct >= 200);
+        }, { passive: false });
+
+        // Auto-collapse back into the Volume icon ONLY after launch settles & user genuinely enters then leaves the panel!
+        const armPanelHover = () => {
+          if (this.volBoostLeaveTimer) {
+            window.clearTimeout(this.volBoostLeaveTimer);
+            this.volBoostLeaveTimer = 0;
+          }
+          if (this.volBoostOpen && !this.volBoostClosing && performance.now() >= this.volBoostArmAtMs && this.volBoostU >= 0.92) {
+            this.volBoostEntered = true;
+          }
+        };
+        panel.addEventListener('pointerenter', armPanelHover, { passive: true });
+        panel.addEventListener('pointermove', armPanelHover, { passive: true });
+        panel.addEventListener('pointerleave', () => {
+          if (!this.volBoostEntered || this.volBoostDragging || !this.volBoostOpen || this.volBoostClosing) return;
+          if (performance.now() < this.volBoostArmAtMs) return;
+          if (this.volBoostLeaveTimer) window.clearTimeout(this.volBoostLeaveTimer);
+          this.volBoostLeaveTimer = window.setTimeout(() => {
+            this.volBoostLeaveTimer = 0;
+            if (this.volBoostOpen && !this.volBoostClosing && !this.volBoostDragging) {
+              this.closeVolumeBoostPanel();
+            }
+          }, 150);
+        }, { passive: true });
+
+        this.playerEl.appendChild(panel);
+        this.volBoostEl = panel;
+      }
+
+      if (!this.onVolBoostKeyDown) {
+        this.onVolBoostKeyDown = (ev) => {
+          if (ev.key === 'Escape' && this.volBoostOpen) {
+            this.closeVolumeBoostPanel();
+          }
+        };
+        document.addEventListener('keydown', this.onVolBoostKeyDown, true);
+      }
+
+      this.volBoostOpen = true;
+      this.volBoostClosing = false;
+      this.volBoostEntered = false;
+      this.volBoostArmAtMs = performance.now() + 360;
+      ensureVolumeMaxSfx();
+      if (this.volBoostLeaveTimer) {
+        window.clearTimeout(this.volBoostLeaveTimer);
+        this.volBoostLeaveTimer = 0;
+      }
+      this.volBoostSnapped = this.volBoostU >= 0.58;
+      // Snappy iPhone app-open launch velocity upward from the Volume icon!
+      this.volBoostVel = Math.max(this.volBoostVel, 7.6);
+      // Collapse normal click-expanded volume slider so the Volume glass pill lifts cleanly upward as ONE droplet!
+      const expVol = this.chromeControls && this.chromeControls.querySelector('.ytp-volume-area.yt-lg-vol-expanded');
+      if (expVol) expVol.classList.remove('yt-lg-vol-expanded');
+      this.playerEl.classList.add('yt-lg-volboost-open');
+      this.updateVolumeBoostUI();
+      this.positionVolumeBoostPanel();
+      this.wakeFromSleep();
+      this.layoutDirty = true;
+      this.markDirty(88);
+      this.ensureLoop();
+    }
+
+    closeVolumeBoostPanel() {
+      if (!this.volBoostEl || !this.volBoostEl.isConnected) {
+        this.volBoostOpen = false;
+        this.volBoostClosing = false;
+        this.playerEl.classList.remove('yt-lg-volboost-open');
+        return;
+      }
+      this.volBoostOpen = false;
+      this.volBoostClosing = true;
+      // Anticipate-and-slam suction just like Settings menu closing!
+      this.volBoostVel = this.volBoostU > 0.72 ? 2.4 : Math.min(this.volBoostVel, -5.5);
+      this.playerEl.classList.remove('yt-lg-volboost-open');
+      this.markDirty(64);
+      this.ensureLoop();
+    }
+
+    toggleVolumeBoostPanel() {
+      if (this.volBoostOpen && !this.volBoostClosing) {
+        this.closeVolumeBoostPanel();
+      } else {
+        this.openVolumeBoostPanel();
+      }
+    }
+
+    stepVolumeBoostPanel(dt, pillsViewport = []) {
+      const el = this.volBoostEl;
+      if (!el || !el.isConnected) {
+        this.volBoostOpen = false;
+        this.volBoostClosing = false;
+        this.volBoostU = 0;
+        this.volBoostVel = 0;
+        this.volBoostSnapped = false;
+        return null;
+      }
+
+      const muteBtn = this.chromeControls && this.chromeControls.querySelector('.ytp-mute-button');
+      const volArea = muteBtn ? (muteBtn.closest('.ytp-volume-area') || muteBtn) : null;
+      let anchorPill = null;
+      if (volArea && pillsViewport && pillsViewport.length > 0) {
+        for (let i = 0; i < pillsViewport.length; i++) {
+          const p = pillsViewport[i];
+          if (p.el === volArea || (p.el && muteBtn && p.el.contains(muteBtn))) {
+            anchorPill = p;
+            break;
+          }
+        }
+      }
+
+      if (this.volBoostClosing) {
+        // Anticipate-and-slam fluid droplet suction straight back into the Volume slot
+        this.volBoostVel += (-350 * Math.max(0.18, this.volBoostU) - 5.5 * this.volBoostVel) * dt;
+        this.volBoostU += this.volBoostVel * dt;
+      } else {
+        // Fast iPhone app-open Liquid Morph lift spring (snappy upward travel + subtle elastic settle)
+        const acc = 360 * (1.0 - this.volBoostU) - 20.5 * this.volBoostVel;
+        this.volBoostVel += acc * dt;
+        this.volBoostU += this.volBoostVel * dt;
+        if (!this.volBoostSnapped && this.volBoostU >= 0.58) {
+          this.volBoostSnapped = true;
+        }
+      }
+
+      if (this.volBoostClosing && this.volBoostU <= 0.03) {
+        if (anchorPill && anchorPill.el) {
+          this.kickAnchorBarSpring(anchorPill.el, 32, 0.16, -0.20);
+        }
+        this.cancelPopupTransform(el);
+        el.remove();
+        this.volBoostEl = null;
+        this.volBoostOpen = false;
+        this.volBoostClosing = false;
+        this.volBoostU = 0;
+        this.volBoostVel = 0;
+        this.volBoostSnapped = false;
+        if (this.volShakeAnim) {
+        try { this.volShakeAnim.cancel(); } catch (_err) { /* ignore */ }
+        this.volShakeAnim = null;
+      }
+      const expVolClean = this.chromeControls && this.chromeControls.querySelector('.ytp-volume-area.yt-lg-vol-expanded');
+      if (expVolClean) expVolClean.classList.remove('yt-lg-vol-expanded');
+      if (this.onVolBoostKeyDown) {
+          document.removeEventListener('keydown', this.onVolBoostKeyDown, true);
+          this.onVolBoostKeyDown = null;
+        }
+        return null;
+      }
+
+      const active =
+        this.volBoostClosing ||
+        Math.abs(1.0 - this.volBoostU) > 0.003 ||
+        Math.abs(this.volBoostVel) > 0.025;
+      if (!active) {
+        this.volBoostU = 1.0;
+        this.volBoostVel = 0;
+      }
+
+      const rect = this.positionVolumeBoostPanel();
+      if (!rect) return null;
+
+      const baseR = this.playerEl.classList.contains('ytp-big-mode') ? 20 : 18;
+
+      if (active && anchorPill) {
+        const volCx = this.volBoostOrigin ? this.volBoostOrigin.cx : (anchorPill.left + anchorPill.width * 0.5);
+        const pose = this.computeSettingsLiquidMorphPose(
+          this.volBoostU,
+          rect,
+          anchorPill,
+          volCx,
+          baseR,
+          this.volBoostVel,
+          this.volBoostClosing
+        );
+        const has3d = Math.abs(pose.dom.rx) > 0.04;
+        const tiltScale = pose.box.k > 0.5 ? Math.min(1, Math.max(0, (this.volBoostU - 0.25) / 0.5)) : 1.0;
+        const tilt3d = has3d && tiltScale > 0.02
+          ? `perspective(560px) rotateX(${(pose.dom.rx * tiltScale).toFixed(2)}deg) `
+          : '';
+        const orig = `${(rect.width * 0.5).toFixed(1)}px ${(rect.height * 0.5).toFixed(1)}px`;
+        const tr = `translate3d(${pose.dom.tx.toFixed(2)}px, ${pose.dom.ty.toFixed(2)}px, 0) ${tilt3d}scale(${pose.dom.scaleX.toFixed(4)}, ${pose.dom.scaleY.toFixed(4)})`;
+        this.setPopupTransform(el, tr, orig);
+        el.style.opacity = pose.dom.opacity.toFixed(3);
+
+        // Droplet lift-off: the bottom Volume glass circle shrinks smoothly into a trailing water droplet
+        // that stretches & snaps off as the Boost card rises upward (NO duplicate glass circle left behind!)
+        const tLift = Math.max(0, Math.min(1, this.volBoostU));
+        const tailFrac = Math.max(0, 1.0 - tLift / 0.62);
+        if (pose.box.k > 0.5 && tailFrac > 0.04) {
+          const tailScale = 0.28 + 0.72 * Math.sqrt(tailFrac);
+          const aCx = anchorPill.left + anchorPill.width * 0.5;
+          const aCy = anchorPill.top + anchorPill.height * 0.5;
+          const tw = anchorPill.width * tailScale;
+          const th = anchorPill.height * tailScale;
+          anchorPill.left = aCx - tw * 0.5;
+          anchorPill.top = aCy - th * 0.5;
+          anchorPill.width = tw;
+          anchorPill.height = th;
+          anchorPill.borderRadius = Math.min(tw, th) * 0.5;
+          return {
+            active: true,
+            pill: null,
+            hideAnchorPill: false,
+            morphPartner: {
+              anchorEl: anchorPill.el,
+              ...pose.box
+            }
+          };
+        }
+
+        return {
+          active: true,
+          pill: {
+            el,
+            isVolBoost: true,
+            left: pose.box.left,
+            top: pose.box.top,
+            width: pose.box.width,
+            height: pose.box.height,
+            scaleX: pose.dom.scaleX,
+            scaleY: pose.dom.scaleY,
+            borderRadius: pose.box.borderRadius,
+            customAlpha: 1.0,
+            clickPulse: 0
+          },
+          hideAnchorPill: true,
+          anchorEl: anchorPill.el,
+          morphPartner: null
+        };
+      }
+
+      // Settled resting state — compose rubber-band overscroll stretch + 3-collision elastic bump at 200%!
+      const bs = this.volBoostStretch;
+      const sK = 280;
+      const sD = 16.5;
+      bs.vtx += (sK * (bs.targetTx - bs.tx) - sD * bs.vtx) * dt;
+      bs.tx += bs.vtx * dt;
+      bs.vsx += (sK * (bs.targetSx - bs.sx) - sD * bs.vsx) * dt;
+      bs.sx += bs.vsx * dt;
+      bs.vsy += (sK * (bs.targetSy - bs.sy) - sD * bs.vsy) * dt;
+      bs.sy += bs.vsy * dt;
+      const stretchActive =
+        Math.abs(bs.tx) > 0.06 || Math.abs(bs.vtx) > 0.25 ||
+        Math.abs(bs.sx) > 0.0008 || Math.abs(bs.vsx) > 0.004 ||
+        Math.abs(bs.sy) > 0.0008 || Math.abs(bs.vsy) > 0.004;
+      if (!stretchActive) {
+        bs.tx = bs.vtx = bs.sx = bs.vsx = bs.sy = bs.vsy = 0;
+      }
+
+      const shakeAge = this.volBoostShakeStartMs > 0 ? (performance.now() - this.volBoostShakeStartMs) / 460 : 1;
+      const shakeActive = shakeAge >= 0 && shakeAge < 1;
+      if (!shakeActive && this.volBoostShakeStartMs > 0) {
+        this.volBoostShakeStartMs = 0;
+      }
+
+      if (shakeActive || stretchActive) {
+        let sTx = bs.tx;
+        let sSx = 1.0 + bs.sx;
+        let sSy = 1.0 + bs.sy;
+        if (shakeActive) {
+          const decay = Math.pow(1 - shakeAge, 1.35);
+          const wave = Math.sin(shakeAge * Math.PI * 6); // Exactly 3 full elastic back-and-forth collisions!
+          sTx += 13.5 * wave * decay;
+          sSx *= 1.0 + 0.036 * Math.abs(wave) * decay;
+          sSy *= 1.0 - 0.018 * Math.abs(wave) * decay;
+        }
+        const orig = `${(rect.width * 0.5).toFixed(1)}px ${(rect.height * 0.5).toFixed(1)}px`;
+        this.setPopupTransform(el, `translate3d(${sTx.toFixed(2)}px, 0px, 0) scale(${sSx.toFixed(4)}, ${sSy.toFixed(4)})`, orig);
+        el.style.opacity = '1';
+        const w = rect.width * sSx;
+        const h = rect.height * sSy;
+        const cx = rect.left + rect.width * 0.5 + sTx;
+        const cy = rect.top + rect.height * 0.5;
+        return {
+          active: true,
+          pill: {
+            el,
+            isVolBoost: true,
+            left: cx - w * 0.5,
+            top: cy - h * 0.5,
+            width: w,
+            height: h,
+            scaleX: sSx,
+            scaleY: sSy,
+            borderRadius: Math.min(Math.min(w, h) * 0.5, baseR),
+            customAlpha: 1.0,
+            clickPulse: 0
+          },
+          hideAnchorPill: Boolean(anchorPill && anchorPill.el),
+          anchorEl: anchorPill ? anchorPill.el : null,
+          morphPartner: null
+        };
+      }
+
+      this.cancelPopupTransform(el);
+      el.style.opacity = '1';
+      return {
+        active: false,
+        pill: {
+          el,
+          isVolBoost: true,
+          left: rect.left,
+          top: rect.top,
+          width: rect.width,
+          height: rect.height,
+          scaleX: 1,
+          scaleY: 1,
+          borderRadius: Math.min(Math.min(rect.width, rect.height) * 0.5, baseR),
+          customAlpha: 1.0,
+          clickPulse: 0
+        },
+        hideAnchorPill: Boolean(anchorPill && anchorPill.el),
+        anchorEl: anchorPill ? anchorPill.el : null,
+        morphPartner: null
+      };
+    }
+
+    destroyVolumeBoost(resetAudio = false) {
+      this.cancelVolumeHold();
+      if (this.volBoostLeaveTimer) {
+        window.clearTimeout(this.volBoostLeaveTimer);
+        this.volBoostLeaveTimer = 0;
+      }
+      this.volBoostShakeStartMs = 0;
+      this.volBoostEntered = false;
+      this.volSliderDrag = null;
+      this.volBoostStretch = {
+        tx: 0, vtx: 0, targetTx: 0,
+        sx: 0, vsx: 0, targetSx: 0,
+        sy: 0, vsy: 0, targetSy: 0
+      };
+      const expVolClean = this.chromeControls && this.chromeControls.querySelector('.ytp-volume-area.yt-lg-vol-expanded');
+      if (expVolClean) expVolClean.classList.remove('yt-lg-vol-expanded');
+      if (this.onVolBoostKeyDown) {
+        document.removeEventListener('keydown', this.onVolBoostKeyDown, true);
+        this.onVolBoostKeyDown = null;
+      }
+      if (this.volBoostEl) {
+        this.cancelPopupTransform(this.volBoostEl);
+        this.volBoostEl.remove();
+        this.volBoostEl = null;
+      }
+      this.volBoostOpen = false;
+      this.volBoostClosing = false;
+      this.volBoostU = 0;
+      this.volBoostVel = 0;
+      this.volBoostSnapped = false;
+      this.volBoostDragging = false;
+      this.playerEl.classList.remove('yt-lg-volboost-open');
+      if (resetAudio && this.volBoostPct > 100) {
+        const video = this.boundVideo || this.playerEl.querySelector('video.html5-main-video') || this.playerEl.querySelector('video');
+        if (video) setVideoAudioBoostGain(video, 1.0);
+        this.volBoostPct = 100;
+      }
+      this.updateVolumeBoostIconState();
     }
 
     ensurePinButton() {
@@ -4737,6 +5894,7 @@
     }
 
     isVideoSyncLocked() {
+      if (currentSettings.glassStyle === 'clear') return false;
       if (currentSettings.renderSyncMode !== 'video') return false;
       const v = this.boundVideo;
       if (!v || v.paused || v.ended || v.readyState < 2 || typeof v.requestVideoFrameCallback !== 'function') {
@@ -4745,6 +5903,8 @@
       const hasCriticalGesture = Boolean(
         this.pressedPillEl ||
         this.detachedDrag ||
+        this.volHold ||
+        this.volBoostEl ||
         this.closingSettings ||
         this.settingsLiquidMorph ||
         this.controlsExit ||
@@ -4758,6 +5918,8 @@
 
     startVideoFrameLoop() {
       const video = this.boundVideo;
+      // Clear mode NEVER samples video frames — skip rVFC completely for literal 0% idle CPU & GPU!
+      if (currentSettings.glassStyle === 'clear') return;
       if (
         this.disposed ||
         this.isSleeping ||
@@ -4770,11 +5932,22 @@
       }
       const onVideoFrame = () => {
         this.videoFrameCbId = null;
-        if (this.disposed || this.boundVideo !== video || this.isSleeping || !currentSettings.enabled) return;
+        if (this.disposed || this.boundVideo !== video || this.isSleeping || !currentSettings.enabled || currentSettings.glassStyle === 'clear') return;
         if (document.hidden) {
           this.enterSleep();
           return;
         }
+        const now = performance.now();
+        // In Standard Blur mode, throttle blurred backdrop video-frame refreshes to ~30Hz (~32ms)
+        // to cut 4K NV12->RGBA video copy + blur GPU load in HALF while animations still run at full monitor Hz!
+        const isBlurMode = currentSettings.glassStyle === 'blur';
+        if (isBlurMode && (now - this.lastBlurUploadMs) < 31) {
+          if (!this.disposed && this.boundVideo === video && !this.isSleeping && currentSettings.enabled) {
+            this.videoFrameCbId = video.requestVideoFrameCallback(onVideoFrame);
+          }
+          return;
+        }
+        if (isBlurMode) this.lastBlurUploadMs = now;
         this.videoFrameId += 1;
         const mightBeVisible =
           !this.playerEl.classList.contains('ytp-autohide') ||
@@ -4840,8 +6013,10 @@
       this.startVideoFrameLoop();
     }
 
-    isControlsHidden(isMiniplayer) {
+    isControlsHidden(isMiniplayer, fineScrubbingFlag = null) {
       if (document.hidden) return true;
+      const isFine = fineScrubbingFlag !== null ? fineScrubbingFlag : (!isMiniplayer && this.isFineScrubbingActive());
+      if (isFine) return true;
       if (this.controlsExit) return false;
       if (!isMiniplayer && this.isBottomPinned()) return false;
       if (isMiniplayer) {
@@ -4867,7 +6042,7 @@
 
     ensureVideoBinding(video) {
       if (this.boundVideo === video) return;
-      const evts = ['play', 'pause', 'playing', 'ended', 'seeked', 'loadeddata', 'timeupdate'];
+      const evts = ['play', 'pause', 'playing', 'ended', 'seeked', 'loadeddata', 'timeupdate', 'volumechange'];
       if (this.boundVideo) {
         if (this.videoFrameCbId !== null && typeof this.boundVideo.cancelVideoFrameCallback === 'function') {
           try { this.boundVideo.cancelVideoFrameCallback(this.videoFrameCbId); } catch (_err) { /* ignore */ }
@@ -4886,12 +6061,26 @@
 
       const hasRvfc = typeof video.requestVideoFrameCallback === 'function';
       this.onVideoEvent = (ev) => {
+        if (ev && ev.type === 'volumechange') {
+          this.syncVolBoostFromVideo(video);
+          if (!this.volBoostEl) return;
+        }
+        // In Clear mode, keep pinned timeline ticking on timeupdate WITHOUT waking WebGL rendering!
+        if (currentSettings.glassStyle === 'clear' && ev && ev.type === 'timeupdate') {
+          if (!this.isSleeping && this.isBottomPinned() && this.playerEl.classList.contains('ytp-autohide')) {
+            this.syncPinnedTimeline(video);
+          }
+          return;
+        }
         // Stay completely asleep (0 CPU / 0 GPU) while controls, popups, & liquid subtitles are hidden!
         if (this.isSleeping) return;
         // When rVFC is active, ignore noisy 4Hz timeupdate events to avoid unnecessary redraw wakes
         if (hasRvfc && ev && ev.type === 'timeupdate') return;
         this.videoFrameId += 1;
         this.updateCenterPlayIcon(video);
+        if (currentSettings.glassStyle === 'clear' && ev && ev.type !== 'play' && ev.type !== 'pause' && ev.type !== 'ended') {
+          return;
+        }
         this.markDirty(3);
         this.ensureLoop();
       };
@@ -4961,6 +6150,16 @@
 
     stepTooltipTilt(dt) {
       const tt = this.tooltipTilt;
+      if (this.isTimelineScrubbing || this.isFineScrubbingActive()) {
+        if (tt.wasVisible && tt.el) {
+          this.cancelPopupTransform(tt.el);
+        }
+        tt.wasVisible = false;
+        tt.el = null;
+        tt.rz = tt.vrz = tt.ry = tt.vry = tt.vsc = 0;
+        tt.sc = 1;
+        return false;
+      }
       const tip = this.playerEl.querySelector('.ytp-tooltip.ytp-preview');
       const visible = Boolean(
         tip &&
@@ -5611,11 +6810,33 @@
       if (this.renderer.isContextLost()) return;
 
       const physicsActive = this.stepPhysics(performance.now());
+      const volHoldActive = this.stepVolumeHold(performance.now());
 
       const isMiniplayer = this.isMiniplayerActive();
       this.playerEl.classList.toggle('yt-lg-miniplayer', isMiniplayer);
       if (isMiniplayer) {
         this.clearTags();
+      }
+      const isFineScrubbing = !isMiniplayer && this.isFineScrubbingActive();
+      this.playerEl.classList.toggle('yt-lg-fine-scrubbing', isFineScrubbing);
+      if (isFineScrubbing !== this.wasFineScrubbing) {
+        this.wasFineScrubbing = isFineScrubbing;
+        this.layoutDirty = true;
+        this.cachedSnapshot = null;
+        if (isFineScrubbing) {
+          this.playerEl.classList.add('yt-lg-center-hidden');
+          if (this.tooltipTilt.wasVisible && this.tooltipTilt.el) {
+            this.cancelPopupTransform(this.tooltipTilt.el);
+            this.tooltipTilt.wasVisible = false;
+            this.tooltipTilt.el = null;
+          }
+        } else {
+          this.wasControlsHidden = false;
+          this.controlsVis = 1.0;
+          this.playerEl.classList.remove('yt-lg-controls-exiting', 'yt-lg-controls-entering');
+          this.playerEl.style.removeProperty('--yt-lg-exit-opacity');
+          this.markDirty(24);
+        }
       }
 
       // Step continuous non-linear interruptible visibility scalar (controlsVis: 0 = hidden ↔ 1 = visible)
@@ -5658,18 +6879,31 @@
         }
       }
       const hasOpenPopup = Boolean(openPopups.settingsEl || openPopups.contextEl || this.closingSettings);
-      const controlsHidden = this.isControlsHidden(isMiniplayer);
+      const controlsHidden = this.isControlsHidden(isMiniplayer, isFineScrubbing);
 
       // Collect Liquid Glass subtitle cards even when controls autohide!
       const captionRes = this.collectCaptionPills(isMiniplayer, this.lastDt);
       const hasCaptions = captionRes.pills.length > 0;
       this.playerEl.classList.toggle('yt-lg-has-captions', hasCaptions);
+      const hasVolBoost = Boolean(this.volBoostEl && this.volBoostEl.isConnected);
 
-      if (controlsHidden) {
+      if (controlsHidden && !isFineScrubbing) {
         this.wasControlsHidden = true;
       }
 
-      if (controlsHidden && !hasOpenPopup && !hasCaptions) {
+      if (controlsHidden && !hasOpenPopup && !hasCaptions && !hasVolBoost) {
+        if (isFineScrubbing) {
+          this.playerEl.classList.add('yt-lg-center-hidden');
+          if (this.lastGeometrySig && this.renderer) {
+            this.renderer.clear();
+            this.lastGeometrySig = '';
+          }
+          if (this.dirtyFrames > 0) this.dirtyFrames -= 1;
+          if (!isSyncPrePaint && (this.isTimelineScrubbing || this.dirtyFrames > 0)) {
+            this.ensureLoop();
+          }
+          return;
+        }
         // Controls, popups, and liquid subtitles are all inactive — enter Deep Sleep IMMEDIATELY (0 CPU / 0 GPU!)
         if (isMiniplayer) {
           this.playerEl.classList.add('yt-lg-center-hidden');
@@ -5694,7 +6928,7 @@
         : (Math.abs(videoTime - this.lastVideoTime) > 1e-4);
       const dpr = Math.min(currentSettings.maxDpr, window.devicePixelRatio || 1);
 
-      let anyGeomChanged = physicsActive || captionRes.active;
+      let anyGeomChanged = physicsActive || volHoldActive || captionRes.active;
 
       // Zero-Layout-Thrash Fast Path: when DOM layout hasn't mutated and no popup/drag/volume-expand is active,
       // reuse cached rest pill geometry directly on GPU with ZERO clearSpringTransforms() / getBoundingClientRect() calls!
@@ -5713,6 +6947,11 @@
         !hasOpenPopup &&
         !this.detachedDrag &&
         !this.lastVolMorphActive &&
+        !this.isTimelineScrubbing &&
+        !isFineScrubbing &&
+        !this.volHold &&
+        !hasVolBoost &&
+        nowFrameMs >= this.danmakuToggleAnimUntil &&
         (nowFrameMs - this.lastSnapshotMs) < 450
       );
 
@@ -5767,7 +7006,7 @@
       if (popupResult && popupResult.changed) anyGeomChanged = true;
       const settingsMorphPartner = popupResult ? popupResult.settingsMorphPartner : null;
 
-      if (controlsHidden && !hasCaptions) {
+      if (controlsHidden && !hasCaptions && !hasVolBoost) {
         if (isMiniplayer) this.playerEl.classList.add('yt-lg-center-hidden');
         if (videoChanged) {
           this.lastVideoTime = videoTime;
@@ -6136,11 +7375,28 @@
         this.playerEl.classList.add('yt-lg-center-hidden');
       }
 
-      // Unified single-context WebGL render for bottom bar, center Play/Seek, fullscreen top bar, & Liquid Glass Subtitles!
-      const allPills = controlsHidden ? [] : pillsViewport.slice();
+      // Step Normalize Unlock Volume Boost Liquid Morph (lifts the Volume glass pill upward as ONE water droplet!)
+      const volBoostRes = this.volBoostEl ? this.stepVolumeBoostPanel(this.lastDt, pillsViewport) : null;
+      if (volBoostRes && volBoostRes.active) anyGeomChanged = true;
+      if (volBoostRes && volBoostRes.morphPartner && volBoostRes.morphPartner.anchorEl) {
+        for (let i = 0; i < pillsViewport.length; i++) {
+          if (pillsViewport[i].el === volBoostRes.morphPartner.anchorEl) {
+            pillsViewport[i].morphPartner = volBoostRes.morphPartner;
+            break;
+          }
+        }
+      }
+
+      // Unified single-context WebGL render for bottom bar, center Play/Seek, fullscreen top bar, Liquid Glass Subtitles, & Volume Boost!
+      const allPills = controlsHidden
+        ? []
+        : (volBoostRes && volBoostRes.hideAnchorPill && volBoostRes.anchorEl
+          ? pillsViewport.filter((p) => p.el !== volBoostRes.anchorEl)
+          : pillsViewport.slice());
       for (let i = 0; i < centerPills.length; i++) allPills.push(centerPills[i]);
       for (let i = 0; i < topPills.length; i++) allPills.push(topPills[i]);
       for (let i = 0; i < captionRes.pills.length; i++) allPills.push(captionRes.pills[i]);
+      if (volBoostRes && volBoostRes.pill) allPills.push(volBoostRes.pill);
       // Render any carried detached pill LAST so its glass lens sits crisply ON TOP of neighboring pills!
       if (this.detachedDrag && allPills.length > 1) {
         const dIdx = allPills.findIndex((p) => p.el === this.detachedDrag.pillEl);
@@ -6181,10 +7437,11 @@
           this.renderer.clear();
           this.lastGeometrySig = '';
         } else {
-          let geomSig = `${Math.round(canvasViewportLeft * 2)},${Math.round(canvasViewportTop * 2)},${Math.round(canvasWidthCss * 2)},${Math.round(canvasHeightCss * 2)},${Math.round(videoRect.left * 2)},${Math.round(videoRect.top * 2)},${Math.round(videoRect.width * 2)},${Math.round(videoRect.height * 2)},${dpr}`;
+          const isClearMode = currentSettings.glassStyle === 'clear';
+          let geomSig = `${currentSettings.glassStyle}|${Math.round((currentSettings.clearDarkness ?? 0.42) * 100)}|${Math.round(canvasViewportLeft * 2)},${Math.round(canvasViewportTop * 2)},${Math.round(canvasWidthCss * 2)},${Math.round(canvasHeightCss * 2)},${Math.round(videoRect.left * 2)},${Math.round(videoRect.top * 2)},${Math.round(videoRect.width * 2)},${Math.round(videoRect.height * 2)},${dpr}`;
           for (let i = 0; i < allPills.length; i++) {
             const p = allPills[i];
-            const pAlpha = p.isCaption ? 1 : this.controlsVis;
+            const pAlpha = p.customAlpha != null ? p.customAlpha : (p.isCaption ? 1 : this.controlsVis);
             geomSig += `|${Math.round(p.left * 2)},${Math.round(p.top * 2)},${Math.round(p.width * 2)},${Math.round(p.height * 2)},${Math.round((p.scaleX || 1) * 100)},${Math.round((p.scaleY || 1) * 100)},${Math.round(p.borderRadius * 2)},${Math.round((p.clickPulse || 0) * 100)},${Math.round(pAlpha * 100)}`;
             if (p.morphPartner) {
               const mp = p.morphPartner;
@@ -6196,8 +7453,7 @@
           if (geomChanged) anyGeomChanged = true;
           const shouldRender =
             isSyncPrePaint ||
-            (!hasRvfc && isPlaying) ||
-            videoChanged ||
+            (!isClearMode && ((!hasRvfc && isPlaying) || videoChanged)) ||
             geomChanged ||
             physicsActive ||
             this.dirtyFrames > 0;
@@ -6205,7 +7461,7 @@
           if (shouldRender) {
             this.lastGeometrySig = geomSig;
 
-            const uploaded = this.renderer.updateSource(video, this.videoFrameId);
+            const uploaded = isClearMode ? true : this.renderer.updateSource(video, this.videoFrameId);
             if (!uploaded && !this.lastVideoUploadFailed && video.readyState >= 2) {
               this.lastVideoUploadFailed = true;
               this.playerEl.classList.remove('yt-lg-active', 'yt-lg-center-mode');
@@ -6229,7 +7485,7 @@
                   scaleY: p.scaleY || 1,
                   borderRadius: p.borderRadius,
                   customRadius: p.customRadius,
-                  alpha: p.isCaption ? 1.0 : this.controlsVis,
+                  alpha: p.customAlpha != null ? p.customAlpha : (p.isCaption ? 1.0 : this.controlsVis),
                   clickX: p.clickX,
                   clickY: p.clickY,
                   clickPulse: p.clickPulse || 0
@@ -6248,7 +7504,7 @@
                 return out;
               });
 
-              this.renderer.resize(canvasWidthCss, canvasHeightCss, dpr, currentSettings.blurDownscale);
+              this.renderer.resize(canvasWidthCss, canvasHeightCss, dpr, this.getEffectiveBlurDownscale(), isClearMode);
               this.renderer.render({
                 dpr,
                 canvasRect: {
@@ -6281,7 +7537,7 @@
       const keepRaf = !isSyncPrePaint && (
         this.isVideoSyncLocked()
           ? false
-          : ((!hasRvfc && isPlaying) || anyGeomChanged || this.dirtyFrames > 0)
+          : ((currentSettings.glassStyle !== 'clear' && !hasRvfc && isPlaying) || anyGeomChanged || this.dirtyFrames > 0)
       );
       if (keepRaf) {
         this.ensureLoop();
@@ -6316,6 +7572,9 @@
       }
       if (this.onDanmakuLaunch) {
         this.playerEl.removeEventListener('yt-danmaku-launch', this.onDanmakuLaunch);
+      }
+      if (this.onDanmakuToggle) {
+        this.playerEl.removeEventListener('yt-danmaku-toggle', this.onDanmakuToggle);
       }
       this.playerEl.classList.remove('yt-lg-active', 'yt-lg-popup-glass', 'yt-lg-caption-glass', 'yt-lg-pinned', 'yt-lg-layout-edit', 'yt-lg-is-reordering', 'yt-lg-center-dragging', 'yt-lg-split-right', 'yt-lg-miniplayer', 'yt-lg-center-mode', 'yt-lg-center-hidden', 'yt-lg-has-captions', 'yt-lg-controls-exiting', 'yt-lg-controls-entering');
       this.playerEl.style.removeProperty('--yt-lg-ui-opacity');
@@ -6382,6 +7641,8 @@
       document.removeEventListener('visibilitychange', this.onWindowResize);
       for (const tid of this.fsResyncTimers) window.clearTimeout(tid);
       this.fsResyncTimers = [];
+      for (const tid of this.scrubSyncTimers) window.clearTimeout(tid);
+      this.scrubSyncTimers = [];
       if (this.flexyObserver) {
         this.flexyObserver.disconnect();
         this.flexyObserver = null;
@@ -6393,6 +7654,7 @@
       this.captionObservedNode = null;
       this.clearCaptionStates();
       this.removeSubtitleSizeControl();
+      this.destroyVolumeBoost(true);
       if (this.subSizeSaveTimer) {
         window.clearTimeout(this.subSizeSaveTimer);
         this.subSizeSaveTimer = 0;
@@ -6408,7 +7670,7 @@
         }
         this.videoFrameCbId = null;
         if (this.onVideoEvent) {
-          for (const ev of ['play', 'pause', 'playing', 'ended', 'seeked', 'loadeddata', 'timeupdate']) {
+          for (const ev of ['play', 'pause', 'playing', 'ended', 'seeked', 'loadeddata', 'timeupdate', 'volumechange']) {
             this.boundVideo.removeEventListener(ev, this.onVideoEvent);
           }
         }

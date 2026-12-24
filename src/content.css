@@ -21,16 +21,18 @@
   will-change: opacity;
 }
 
-.html5-video-player.yt-lg-active.ytp-autohide:not(.yt-lg-pinned):not(.ytdm-typing):not(.yt-lg-controls-exiting):not(.yt-lg-has-captions) .yt-lg-canvas {
+.html5-video-player.yt-lg-active.ytp-autohide:not(.yt-lg-pinned):not(.ytdm-typing):not(.yt-lg-controls-exiting):not(.yt-lg-has-captions):not(.yt-lg-volboost-open) .yt-lg-canvas {
   opacity: 0 !important;
   transition: opacity 0.25s cubic-bezier(0.4, 0, 1, 1);
 }
 
-/* Keep bottom bar & Liquid Glass canvas pinned visible while Pin mode, Danmaku typing, or Subtitles are active */
-.html5-video-player.yt-lg-active.yt-lg-pinned .ytp-chrome-bottom,
-.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide .ytp-chrome-bottom,
-.html5-video-player.yt-lg-active.ytdm-typing .ytp-chrome-bottom,
-.html5-video-player.yt-lg-active.ytdm-typing.ytp-autohide .ytp-chrome-bottom {
+/* Keep bottom bar & Liquid Glass canvas pinned visible while Pin mode, Danmaku typing, Volume Boost, or Subtitles are active */
+.html5-video-player.yt-lg-active.yt-lg-pinned:not(.yt-lg-fine-scrubbing) .ytp-chrome-bottom,
+.html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide:not(.yt-lg-fine-scrubbing) .ytp-chrome-bottom,
+.html5-video-player.yt-lg-active.ytdm-typing:not(.yt-lg-fine-scrubbing) .ytp-chrome-bottom,
+.html5-video-player.yt-lg-active.ytdm-typing.ytp-autohide:not(.yt-lg-fine-scrubbing) .ytp-chrome-bottom,
+.html5-video-player.yt-lg-active.yt-lg-volboost-open:not(.yt-lg-fine-scrubbing) .ytp-chrome-bottom,
+.html5-video-player.yt-lg-active.yt-lg-volboost-open.ytp-autohide:not(.yt-lg-fine-scrubbing) .ytp-chrome-bottom {
   opacity: 1 !important;
   pointer-events: auto !important;
   visibility: visible !important;
@@ -39,6 +41,7 @@
 
 .html5-video-player.yt-lg-active.yt-lg-pinned .yt-lg-canvas,
 .html5-video-player.yt-lg-active.ytdm-typing .yt-lg-canvas,
+.html5-video-player.yt-lg-active.yt-lg-volboost-open .yt-lg-canvas,
 .html5-video-player.yt-lg-active.yt-lg-has-captions .yt-lg-canvas {
   opacity: 1 !important;
 }
@@ -89,9 +92,9 @@
    z-index: auto, any opacity < 1 (including YouTube's own 0.1s fade transition) creates a z-index: 0
    stacking context that traps icons & timeline BEHIND .yt-lg-canvas (z-index: 59)!
    Instead, keep .ytp-chrome-bottom at opacity: 1 and fade its z-index: 60/61 children directly! */
-.html5-video-player.yt-lg-active:not(.ytp-autohide):not(.yt-lg-miniplayer) .ytp-chrome-bottom,
-.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-chrome-bottom,
-.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-chrome-bottom {
+.html5-video-player.yt-lg-active:not(.ytp-autohide):not(.yt-lg-miniplayer):not(.yt-lg-fine-scrubbing) .ytp-chrome-bottom,
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting:not(.yt-lg-fine-scrubbing) .ytp-chrome-bottom,
+.html5-video-player.yt-lg-active.yt-lg-controls-entering:not(.yt-lg-fine-scrubbing) .ytp-chrome-bottom {
   opacity: 1 !important;
   visibility: visible !important;
   transition: none !important;
@@ -313,7 +316,43 @@
   z-index: auto !important;
   isolation: auto !important;
   mix-blend-mode: normal !important;
+}
+
+.html5-video-player.yt-lg-active:not(.ytp-autohide):not(.yt-lg-fine-scrubbing) .ytp-progress-bar-container,
+.html5-video-player.yt-lg-active:not(.ytp-autohide):not(.yt-lg-fine-scrubbing) .ytp-progress-bar,
+.html5-video-player.yt-lg-active:not(.ytp-autohide):not(.yt-lg-fine-scrubbing) .ytp-chapters-container,
+.html5-video-player.yt-lg-active:not(.ytp-autohide):not(.yt-lg-fine-scrubbing) .ytp-chapter-hover-container {
   opacity: 1 !important;
+}
+
+/* Prevent native browser image/element dragging while scrubbing the timeline or fine-scrubbing filmstrip */
+.html5-video-player.yt-lg-active .ytp-progress-bar-container,
+.html5-video-player.yt-lg-active .ytp-progress-bar-container *,
+.html5-video-player.yt-lg-active .ytp-tooltip.ytp-preview,
+.html5-video-player.yt-lg-active .ytp-tooltip.ytp-preview *,
+.html5-video-player.yt-lg-active .ytp-fine-scrubbing-container,
+.html5-video-player.yt-lg-active .ytp-fine-scrubbing-container * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-user-drag: none !important;
+}
+
+/* Clean YouTube Fine Scrubbing handoff: never let heatmap or center Play/Seek get stuck over filmstrip */
+.html5-video-player.yt-lg-active.yt-lg-fine-scrubbing .ytp-fine-scrubbing-container {
+  z-index: 64 !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-fine-scrubbing .ytp-heat-map-container,
+.html5-video-player.yt-lg-active.yt-lg-fine-scrubbing .ytp-timed-markers-container,
+.html5-video-player.yt-lg-active.yt-lg-fine-scrubbing .yt-lg-center-controls {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Ensure Most Replayed heatmap NEVER lingers when controls are fully autohidden */
+.html5-video-player.yt-lg-active.ytp-autohide:not(.yt-lg-controls-exiting):not(.yt-lg-controls-entering) .ytp-heat-map-container {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 .html5-video-player.yt-lg-active .ytp-progress-bar-container .ytp-progress-list {
@@ -1019,6 +1058,12 @@ html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem:hover {
   will-change: transform;
 }
 
+.html5-video-player.yt-lg-active.yt-lg-glass-clear .ytp-tooltip.ytp-preview {
+  background: rgba(18, 20, 26, 0.62) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 .html5-video-player.yt-lg-active .ytp-tooltip.ytp-preview .ytp-tooltip-bg {
   border-radius: 10px !important;
   overflow: hidden !important;
@@ -1554,4 +1599,234 @@ html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview) .ytp-toolti
 .yt-lg-dock-indicator.is-left-edge .yt-lg-dock-label {
   left: 0 !important;
   transform: none !important;
+}
+
+/* ============================================================================
+   Click-to-Expand Normal Volume Slider + Normalize Unlock (200% Volume Boost)
+   ============================================================================ */
+
+/* Disable hover auto-expand on Volume slider: stays compact circle until clicked, with smooth elastic open & close! */
+.html5-video-player.yt-lg-active .ytp-volume-area:not(.yt-lg-vol-expanded) .ytp-volume-panel,
+.html5-video-player.yt-lg-active .ytp-volume-area:not(.yt-lg-vol-expanded):hover .ytp-volume-panel {
+  width: 0 !important;
+  min-width: 0 !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  overflow: hidden !important;
+  transition: width 0.26s cubic-bezier(0.28, 0.05, 0.22, 1), opacity 0.16s ease, margin-right 0.24s cubic-bezier(0.28, 0.05, 0.22, 1) !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-volume-area.yt-lg-vol-expanded .ytp-volume-panel {
+  width: 52px !important;
+  margin-right: 6px !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  transition: width 0.26s cubic-bezier(0.22, 1.24, 0.36, 1), opacity 0.18s ease, margin-right 0.24s cubic-bezier(0.22, 1.24, 0.36, 1) !important;
+}
+
+.html5-video-player.yt-lg-active.ytp-big-mode .ytp-volume-area.yt-lg-vol-expanded .ytp-volume-panel {
+  width: 64px !important;
+  margin-right: 8px !important;
+}
+
+/* Hide bottom Volume icon cleanly while the Volume pill has lifted upward into Normalize Unlock (iPhone app-open feel!) */
+.html5-video-player.yt-lg-active.yt-lg-volboost-open .ytp-mute-button {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 0.14s ease !important;
+}
+
+/* Speaker icon visual feedback: 0.5s squeeze-hold, smooth red fade when boosted, & smooth pulsing red fade at 200% */
+.html5-video-player.yt-lg-active .ytp-mute-button svg,
+.html5-video-player.yt-lg-active .ytp-mute-button svg path {
+  transition: color 0.45s ease, fill 0.45s ease, filter 0.45s ease, opacity 0.45s ease !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-mute-button.yt-lg-vol-holding svg {
+  transform: scale(calc(1 - var(--yt-lg-hold-p, 0) * 0.22), calc(1 - var(--yt-lg-hold-p, 0) * 0.26)) !important;
+  transform-origin: center center !important;
+  transition: none !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-mute-button.yt-lg-vol-boosted {
+  opacity: 1 !important;
+  color: #ff1a2b !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-mute-button.yt-lg-vol-boosted svg {
+  color: #ff1a2b !important;
+  fill: #ff1a2b !important;
+  filter: drop-shadow(0 0 6px rgba(255, 22, 42, 0.9)) !important;
+  -webkit-filter: drop-shadow(0 0 6px rgba(255, 22, 42, 0.9)) !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-mute-button.yt-lg-vol-boosted svg path {
+  fill: #ff1a2b !important;
+}
+
+@keyframes ytLgVolMaxPulse {
+  0%, 100% {
+    opacity: 1;
+    filter: drop-shadow(0 0 8px rgba(255, 20, 40, 0.95));
+  }
+  50% {
+    opacity: 0.48;
+    filter: drop-shadow(0 0 2px rgba(255, 20, 40, 0.35));
+  }
+}
+
+.html5-video-player.yt-lg-active .ytp-mute-button.yt-lg-vol-max svg {
+  animation: ytLgVolMaxPulse 1.35s ease-in-out infinite !important;
+}
+
+/* Ultra-compact Floating Liquid Glass Normalize Unlock Panel (backed by unified WebGL glass) */
+.yt-lg-volboost-panel {
+  position: absolute !important;
+  z-index: 63 !important;
+  width: 268px !important;
+  max-width: calc(100% - 24px) !important;
+  box-sizing: border-box !important;
+  padding: 9px 13px 8px !important;
+  border-radius: 18px !important;
+  background: transparent !important;
+  color: #ffffff !important;
+  font-family: "YouTube Noto", "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  pointer-events: auto !important;
+  will-change: transform, opacity;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.44) !important;
+  --vb-norm: 100%;
+  --vb-boost: 0%;
+  --vb-pos: 50%;
+}
+
+.html5-video-player.ytp-big-mode .yt-lg-volboost-panel {
+  width: 302px !important;
+  padding: 10px 15px 9px !important;
+  border-radius: 20px !important;
+}
+
+/* Dual-zone 0%..100% (white) | 100%..200% (red boost danger zone) interactive slider */
+.yt-lg-volboost-slider-wrap {
+  position: relative !important;
+  height: 22px !important;
+  display: flex !important;
+  align-items: center !important;
+  cursor: pointer !important;
+  touch-action: none !important;
+}
+
+.yt-lg-volboost-track {
+  position: relative !important;
+  width: 100% !important;
+  height: 6px !important;
+  border-radius: 999px !important;
+  overflow: hidden !important;
+  display: flex !important;
+  background: transparent !important;
+}
+
+.yt-lg-volboost-zone-normal {
+  position: relative !important;
+  width: 50% !important;
+  height: 100% !important;
+  background: rgba(255, 255, 255, 0.24) !important;
+}
+
+.yt-lg-volboost-zone-boost {
+  position: relative !important;
+  width: 50% !important;
+  height: 100% !important;
+  background: rgba(255, 48, 62, 0.30) !important;
+}
+
+.yt-lg-volboost-fill-normal {
+  position: absolute !important;
+  left: 0 !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  width: var(--vb-norm, 100%) !important;
+  background: #ffffff !important;
+  border-radius: 999px 0 0 999px !important;
+  pointer-events: none !important;
+}
+
+.yt-lg-volboost-fill-boost {
+  position: absolute !important;
+  left: 0 !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  width: var(--vb-boost, 0%) !important;
+  background: linear-gradient(90deg, #ff4757 0%, #ff1428 100%) !important;
+  border-radius: 0 999px 999px 0 !important;
+  pointer-events: none !important;
+}
+
+.yt-lg-volboost-divider {
+  position: absolute !important;
+  left: 50% !important;
+  top: 50% !important;
+  width: 2px !important;
+  height: 12px !important;
+  transform: translate(-50%, -50%) !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.85) !important;
+  pointer-events: none !important;
+  z-index: 2 !important;
+}
+
+.yt-lg-volboost-thumb {
+  position: absolute !important;
+  top: 50% !important;
+  left: var(--vb-pos, 50%) !important;
+  width: 15px !important;
+  height: 15px !important;
+  border-radius: 999px !important;
+  background: #ffffff !important;
+  border: 2px solid rgba(255, 255, 255, 0.96) !important;
+  transform: translate(-50%, -50%) !important;
+  pointer-events: none !important;
+  z-index: 3 !important;
+  transition: transform 0.14s cubic-bezier(0.22, 1.4, 0.36, 1), border-color 0.14s ease, background-color 0.14s ease !important;
+}
+
+.yt-lg-volboost-slider-wrap:hover .yt-lg-volboost-thumb,
+.yt-lg-volboost-panel.is-dragging .yt-lg-volboost-thumb {
+  transform: translate(-50%, -50%) scale(1.2) !important;
+}
+
+.yt-lg-volboost-panel.is-boosted .yt-lg-volboost-thumb {
+  background: #fff5f6 !important;
+  border-color: #ff1e2e !important;
+}
+
+.yt-lg-volboost-warn {
+  display: flex !important;
+  align-items: flex-start !important;
+  gap: 5px !important;
+  margin-top: 5px !important;
+  padding-top: 5px !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.14) !important;
+  font-size: 10.5px !important;
+  font-weight: 500 !important;
+  line-height: 1.24 !important;
+  color: rgba(255, 218, 184, 0.88) !important;
+  transition: color 0.18s ease !important;
+}
+
+.yt-lg-volboost-panel.is-boosted .yt-lg-volboost-warn {
+  color: #ff6b76 !important;
+}
+
+.yt-lg-volboost-warn svg {
+  width: 12.5px !important;
+  height: 12.5px !important;
+  flex: 0 0 auto !important;
+  margin-top: 1px !important;
+  display: block !important;
 }
