@@ -45,23 +45,25 @@
   }
 
   let volMaxSfxAudio = null;
+  let volMinBounceAudio = null;
+  let volMaxBounceAudio = null;
 
-  function ensureVolumeMaxSfx() {
-    if (volMaxSfxAudio) return volMaxSfxAudio;
+  function ensureSfxAudio(relPath, cacheSetter, cacheGetter) {
+    const cached = cacheGetter();
+    if (cached) return cached;
     if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.getURL !== 'function') return null;
     try {
-      const a = new Audio(chrome.runtime.getURL('assets/sfx/volume-max-shake.wav'));
+      const a = new Audio(chrome.runtime.getURL(relPath));
       a.preload = 'auto';
       a.volume = 1.0; // Keep user's designed audio at 100% exact original volume
-      volMaxSfxAudio = a;
+      cacheSetter(a);
       return a;
     } catch (_err) {
       return null;
     }
   }
 
-  function playVolumeMaxSfx() {
-    const a = ensureVolumeMaxSfx();
+  function playSfxAudio(a) {
     if (!a) return;
     try {
       a.volume = 1.0;
@@ -69,6 +71,22 @@
       const p = a.play();
       if (p && typeof p.catch === 'function') p.catch(() => {});
     } catch (_err) { /* ignore */ }
+  }
+
+  function ensureVolumeMaxSfx() {
+    return ensureSfxAudio('assets/sfx/volume-max-shake.wav', (v) => { volMaxSfxAudio = v; }, () => volMaxSfxAudio);
+  }
+
+  function playVolumeMaxSfx() {
+    playSfxAudio(ensureVolumeMaxSfx());
+  }
+
+  function playVolumeMinBounceSfx() {
+    playSfxAudio(ensureSfxAudio('assets/sfx/volume-min-bounce.wav', (v) => { volMinBounceAudio = v; }, () => volMinBounceAudio));
+  }
+
+  function playVolumeMaxBounceSfx() {
+    playSfxAudio(ensureSfxAudio('assets/sfx/volume-max-bounce.wav', (v) => { volMaxBounceAudio = v; }, () => volMaxBounceAudio));
   }
 
   function persistSettingsPatch(patch) {
@@ -851,6 +869,22 @@
               : (e.clientX < vd.left ? (e.clientX - vd.left) : 0);
             const absOver = Math.abs(over);
             vd.maxOver = Math.max(vd.maxOver, absOver);
+
+            // Phát âm thanh nảy + lắc elastic 3 lần ngay khi kéo chạm kịch trái (0%) hoặc kịch phải (100%)
+            if (e.clientX <= vd.left + 1.5) {
+              if (vd.hitSide !== -1) {
+                vd.hitSide = -1;
+                this.triggerNormalVolumeBounce(-1, false, vd.pillEl);
+              }
+            } else if (e.clientX >= vd.right - 1.5) {
+              if (vd.hitSide !== 1) {
+                vd.hitSide = 1;
+                this.triggerNormalVolumeBounce(1, true, vd.pillEl);
+              }
+            } else if (e.clientX > vd.left + 5 && e.clientX < vd.right - 5) {
+              vd.hitSide = 0;
+            }
+
             if (absOver > 1) {
               const sign = over > 0 ? 1 : -1;
               const pull = Math.tanh(absOver / 58);
@@ -1055,6 +1089,22 @@
               : (e.clientX < vd.left ? (e.clientX - vd.left) : 0);
             const absOver = Math.abs(over);
             vd.maxOver = Math.max(vd.maxOver, absOver);
+
+            // Phát âm thanh nảy + lắc elastic 3 lần ngay khi kéo chạm kịch trái (0%) hoặc kịch phải (100%)
+            if (e.clientX <= vd.left + 1.5) {
+              if (vd.hitSide !== -1) {
+                vd.hitSide = -1;
+                this.triggerNormalVolumeBounce(-1, false, vd.pillEl);
+              }
+            } else if (e.clientX >= vd.right - 1.5) {
+              if (vd.hitSide !== 1) {
+                vd.hitSide = 1;
+                this.triggerNormalVolumeBounce(1, true, vd.pillEl);
+              }
+            } else if (e.clientX > vd.left + 5 && e.clientX < vd.right - 5) {
+              vd.hitSide = 0;
+            }
+
             if (absOver > 1) {
               const sign = over > 0 ? 1 : -1;
               const pull = Math.tanh(absOver / 58);
@@ -1390,6 +1440,117 @@
         this.ensureLoop();
       };
       this.playerEl.addEventListener('yt-danmaku-toggle', this.onDanmakuToggle, { passive: true });
+      this.onDanmakuRepliesChange = () => {
+        if (this.isSleeping) this.wakeFromSleep();
+        this.layoutDirty = true;
+        this.markDirty(36);
+        this.ensureLoop();
+      };
+      this.onDanmakuRepliesBump = () => {
+        if (this.isSleeping) this.wakeFromSleep();
+        const el = this.activeContextEl;
+        if (el && el.classList && el.classList.contains('ytdm-replies-panel')) {
+          const sp = this.getOrCreateSpring(el);
+          sp.popIn = true;
+          sp.vel += 1.45;
+          sp.vsx -= 0.16;
+          sp.vsy += 0.34;
+          sp.vty += 22;
+        }
+        this.layoutDirty = true;
+        this.markDirty(48);
+        this.ensureLoop();
+      };
+      this.playerEl.addEventListener('yt-danmaku-replies-change', this.onDanmakuRepliesChange, { passive: true });
+      this.playerEl.addEventListener('yt-danmaku-replies-bump', this.onDanmakuRepliesBump, { passive: true });
+      this.onDanmakuToastChange = () => {
+        if (this.isSleeping) this.wakeFromSleep();
+        this.layoutDirty = true;
+        this.markDirty(26);
+        this.ensureLoop();
+      };
+      this.playerEl.addEventListener('yt-danmaku-toast-change', this.onDanmakuToastChange, { passive: true });
+
+      // Lắng nghe phím M (tắt / bật tiếng YouTube) → lắc elastic 3 lần trên khối volume + phát âm thanh nảy tương ứng
+      this.onMuteKeyDown = (e) => {
+        if (!currentSettings.enabled || !e || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+        if (String(e.key || '').toLowerCase() !== 'm') return;
+        const tgt = e.target;
+        if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable)) return;
+        const video = this.playerEl.querySelector('video.html5-main-video') || this.playerEl.querySelector('video');
+        if (!video) return;
+        const prevMuted = Boolean(video.muted);
+        window.requestAnimationFrame(() => {
+          if (this.disposed || !currentSettings.enabled) return;
+          const nowMuted = Boolean(video.muted);
+          // Nếu YouTube đổi trạng thái mute (hoặc đang ở 0%/tắt tiếng) → lắc elastic 3 lần + phát SFX tương ứng
+          if (nowMuted !== prevMuted || nowMuted) {
+            this.triggerNormalVolumeBounce(nowMuted ? -1 : 1, !nowMuted);
+          }
+        });
+      };
+      document.addEventListener('keydown', this.onMuteKeyDown, true);
+
+      // Overscroll rubber-band stretch khi lăn chuột kịch đầu/đáy (hoặc spam lăn) trên Settings, Context Menu & hộp phản hồi KiraDan
+      this.onPopupWheel = (e) => {
+        if (!currentSettings.enabled || !currentSettings.targets.settingsPopup) return;
+        if (!e || !e.deltaY || !e.target) return;
+
+        let popupEl = null;
+        const settingsEl = this.playerEl.querySelector('.ytp-popup.ytp-settings-menu');
+        if (settingsEl && settingsEl.style.display !== 'none' && settingsEl.contains(e.target)) {
+          popupEl = settingsEl;
+        } else if (
+          this.activeContextEl &&
+          this.activeContextEl.isConnected &&
+          this.activeContextEl.style.display !== 'none' &&
+          this.activeContextEl.contains(e.target)
+        ) {
+          popupEl = this.activeContextEl;
+        }
+        if (!popupEl) return;
+
+        // Tìm vùng có thể cuộn dọc bên trong popup; chỉ kéo giãn khi đã kịch trần/kịch đáy (hoặc popup không cuộn được)
+        let scrollEl = null;
+        let cur = e.target;
+        while (cur && cur !== popupEl.parentElement) {
+          if (cur.scrollHeight > cur.clientHeight + 2) {
+            const oy = window.getComputedStyle(cur).overflowY;
+            if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
+              scrollEl = cur;
+              break;
+            }
+          }
+          if (cur === popupEl) break;
+          cur = cur.parentElement;
+        }
+
+        const dir = e.deltaY > 0 ? 1 : -1;
+        if (scrollEl) {
+          const atTop = scrollEl.scrollTop <= 2;
+          const atBottom = (scrollEl.scrollTop + scrollEl.clientHeight) >= (scrollEl.scrollHeight - 2);
+          if ((dir < 0 && !atTop) || (dir > 0 && !atBottom)) return;
+        }
+
+        // Chặn cuộn trang web bên dưới khi đang lăn kịch đầu/đáy hoặc lăn trong khối hộp không có thanh cuộn
+        e.preventDefault();
+
+        const sp = this.getOrCreateSpring(popupEl);
+        const pushDir = -dir; // Lăn xuống hết cỡ → đẩy giãn lên trên; lăn lên hết cỡ → đẩy giãn xuống dưới
+        const mag = Math.min(1.5, Math.max(0.45, Math.abs(e.deltaY) / 85));
+        sp.vty = Math.max(-360, Math.min(360, sp.vty + pushDir * 135 * mag));
+        sp.ty = Math.max(-24, Math.min(24, sp.ty + pushDir * 4.5 * mag));
+        sp.vsy = Math.min(1.6, sp.vsy + 0.42 * mag);
+        sp.sy = Math.min(0.11, sp.sy + 0.018 * mag);
+        sp.vsx = Math.max(-0.9, sp.vsx - 0.16 * mag);
+        sp.sx = Math.max(-0.05, sp.sx - 0.007 * mag);
+        sp.vrx = Math.max(-160, Math.min(160, sp.vrx - pushDir * 48 * mag));
+
+        if (this.isSleeping) this.wakeFromSleep();
+        this.markDirty(36);
+        this.ensureLoop();
+      };
+      document.addEventListener('wheel', this.onPopupWheel, { capture: true, passive: false });
 
       this.popupChildObserver = new MutationObserver(() => {
         this.ensureSettingsObserver();
@@ -2223,11 +2384,38 @@
         return { pills: [], active: false };
       }
 
+      const appendDanmakuToastPill = (targetPills) => {
+        const toastEl = this.playerEl.querySelector('.ytdm-toast');
+        if (!toastEl) return false;
+        const op = Number.parseFloat(window.getComputedStyle(toastEl).opacity);
+        if (!Number.isFinite(op) || op <= 0.02) return false;
+        const tr = toastEl.getBoundingClientRect();
+        if (tr.width < 12 || tr.height < 10) return false;
+        const rPill = Math.min(tr.height * 0.5, 20);
+        targetPills.push({
+          el: toastEl,
+          isCaption: true,
+          left: tr.left,
+          top: tr.top,
+          width: tr.width,
+          height: tr.height,
+          scaleX: 1,
+          scaleY: 1,
+          borderRadius: rPill,
+          customRadius: rPill,
+          customAlpha: Math.max(0, Math.min(1, op)),
+          clickPulse: 0
+        });
+        return op > 0.02 && op < 0.99;
+      };
+
       this.ensureCaptionObserver();
       const capContainer = this.playerEl.querySelector('.ytp-caption-window-container');
       if (!capContainer) {
         if (this.captionSlots.length > 0) this.clearCaptionStates();
-        return { pills: [], active: false };
+        const toastPills = [];
+        const toastAnim = appendDanmakuToastPill(toastPills);
+        return { pills: toastPills, active: toastAnim };
       }
 
       const windows = capContainer.querySelectorAll('.caption-window');
@@ -2571,6 +2759,8 @@
       // Prune stale unused slots older than 550ms
       this.captionSlots = this.captionSlots.filter((st) => usedSlots.has(st) || (now - st.lastSeenMs < 550));
 
+      if (appendDanmakuToastPill(pills)) anyAnimating = true;
+
       return { pills, active: anyAnimating };
     }
 
@@ -2594,8 +2784,9 @@
         }
       }
 
-      // 2. Right-click context menu (YouTube mounts this in document.body in normal mode, or inside fullscreen element!)
+      // 2. Right-click context menu & KiraDan replies popup (both use YouTube's .ytp-popup.ytp-contextmenu shape)
       let contextEl = null;
+      let danmakuFallback = null;
       const pRect = this.playerEl.getBoundingClientRect();
       if (pRect.width >= 100 && pRect.height >= 80) {
         const ctxCands = document.querySelectorAll('.ytp-popup.ytp-contextmenu, .ytp-contextmenu');
@@ -2622,10 +2813,15 @@
             cr.bottom >= pRect.top - 40 &&
             cr.top <= pRect.bottom + 40;
           if (overlaps) {
-            contextEl = cand;
-            break;
+            if (cand.classList.contains('ytdm-replies-panel')) {
+              if (!danmakuFallback) danmakuFallback = cand;
+            } else {
+              contextEl = cand;
+              break;
+            }
           }
         }
+        if (!contextEl && danmakuFallback) contextEl = danmakuFallback;
       }
 
       return { settingsEl, contextEl };
@@ -2896,24 +3092,31 @@
                 anchorSp.vsy -= 1.42 * impactBoost;
                 anchorSp.vel -= 0.40 * impactBoost;
               }
-              for (let pi = 0; pi < pillsViewport.length; pi++) {
-                const other = pillsViewport[pi];
-                if (!other || !other.el || other.el === anchorInfo.pill.el) continue;
-                const otherCx = other.left + other.width * 0.5;
-                const dist = Math.abs(otherCx - anchorInfo.gearCx);
-                const att = Math.max(0.22, 1.0 - dist / Math.max(420, this.playerEl.clientWidth * 0.9));
-                const osp = this.getOrCreateSpring(other.el);
-                if (!osp.pressed) {
-                  osp.vty += 92 * att * impactBoost;
-                  osp.vsy -= 0.38 * att * impactBoost;
-                  osp.vsx += 0.28 * att * impactBoost;
+              // In Split-Group mode, isolate the downward impact strictly to the standalone Settings button!
+              const isSplitSettings = Boolean(
+                currentSettings.rightControlsMode === 'split' ||
+                (anchorInfo.pill.el && anchorInfo.pill.el.classList && anchorInfo.pill.el.classList.contains('ytp-settings-button'))
+              );
+              if (!isSplitSettings) {
+                for (let pi = 0; pi < pillsViewport.length; pi++) {
+                  const other = pillsViewport[pi];
+                  if (!other || !other.el || other.el === anchorInfo.pill.el) continue;
+                  const otherCx = other.left + other.width * 0.5;
+                  const dist = Math.abs(otherCx - anchorInfo.gearCx);
+                  const att = Math.max(0.22, 1.0 - dist / Math.max(420, this.playerEl.clientWidth * 0.9));
+                  const osp = this.getOrCreateSpring(other.el);
+                  if (!osp.pressed) {
+                    osp.vty += 92 * att * impactBoost;
+                    osp.vsy -= 0.38 * att * impactBoost;
+                    osp.vsx += 0.28 * att * impactBoost;
+                  }
                 }
               }
               this.markDirty(56);
             }
 
             const pose = this.computeSettingsLiquidMorphPose(cs.u, r, anchorInfo.pill, anchorInfo.gearCx, baseRadius, cs.vel, true);
-            const has3d = Math.abs(pose.dom.rx) > 0.04 || Math.abs(pose.dom.ry) > 0.04 || Math.abs(pose.dom.rz) > 0.03;
+            const has3d = Boolean(currentSettings.tilt3d) && (Math.abs(pose.dom.rx) > 0.04 || Math.abs(pose.dom.ry) > 0.04 || Math.abs(pose.dom.rz) > 0.03);
             const tiltScale = pose.box.k > 0.5 ? Math.min(1, Math.max(0, (cs.u - 0.25) / 0.5)) : 1.0;
             const tilt3d = has3d && tiltScale > 0.02
               ? `perspective(560px) rotateX(${(pose.dom.rx * tiltScale).toFixed(2)}deg) rotateY(${(pose.dom.ry * tiltScale).toFixed(2)}deg) rotateZ(${(pose.dom.rz * tiltScale).toFixed(2)}deg)`
@@ -3138,7 +3341,7 @@
                   ry += dragSp.ry;
                   rz += dragSp.rz;
                 }
-                const tilt3d = (Math.abs(rx) > 0.04 || Math.abs(ry) > 0.04 || Math.abs(rz) > 0.03)
+                const tilt3d = (currentSettings.tilt3d && (Math.abs(rx) > 0.04 || Math.abs(ry) > 0.04 || Math.abs(rz) > 0.03))
                   ? `perspective(560px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg) `
                   : '';
                 const orig = `${(r.width * 0.5).toFixed(1)}px ${(r.height * 0.5).toFixed(1)}px`;
@@ -3341,7 +3544,7 @@
           const cW = Math.ceil(pill.width + MARGIN_PX * 2);
           const cH = Math.ceil(pill.height + MARGIN_PX * 2);
 
-          const cSig = `${cLeft},${cTop},${cW},${cH},${Math.round(pill.left * 2)},${Math.round(pill.top * 2)},${Math.round(pill.width * 2)},${Math.round(pill.height * 2)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
+          const cSig = `${currentSettings.glassStyle}|${Math.round((currentSettings.clearDarkness ?? 0.42) * 100)}|${cLeft},${cTop},${cW},${cH},${Math.round(pill.left * 2)},${Math.round(pill.top * 2)},${Math.round(pill.width * 2)},${Math.round(pill.height * 2)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
           const cGeomChanged = cSig !== this.lastContextGeometrySig;
           if (cGeomChanged) changed = true;
 
@@ -5092,8 +5295,8 @@
       const progEl = this.chromeBottom && this.chromeBottom.querySelector('.ytp-progress-bar-container');
       const progRect = progEl && progEl.isConnected ? progEl.getBoundingClientRect() : null;
 
-      const panelW = el.offsetWidth || 268;
-      const panelH = el.offsetHeight || 72;
+      const panelW = el.offsetWidth || 246;
+      const panelH = el.offsetHeight || 40;
 
       // Anchor directly above the timeline bar, expanding cleanly leftward from the Volume icon (clamped inside player!)
       const anchorRight = volRect
@@ -5150,16 +5353,7 @@
             <div class="yt-lg-volboost-divider"></div>
             <div class="yt-lg-volboost-thumb"></div>
           </div>
-          <div class="yt-lg-volboost-warn">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M10 2.5L18 16.5H2L10 2.5Z"/>
-              <line x1="10" y1="8" x2="10" y2="12"/>
-              <circle cx="10" cy="14.4" r="0.65" fill="currentColor" stroke="none"/>
-            </svg>
-            <span class="yt-lg-volboost-warn-text"></span>
-          </div>
         `;
-        panel.querySelector('.yt-lg-volboost-warn-text').textContent = i18nT('volBoostWarn');
 
         const stopEvt = (ev) => {
           ev.stopPropagation();
@@ -5222,22 +5416,6 @@
           this.markDirty(42);
           this.ensureLoop();
           try { sliderWrap.releasePointerCapture(ev.pointerId); } catch (_err) { /* ignore */ }
-          // If pointer released outside the panel, auto-collapse back into Volume icon smoothly
-          if (ev && typeof ev.clientX === 'number') {
-            const pr = panel.getBoundingClientRect();
-            const outside =
-              ev.clientX < pr.left - 4 || ev.clientX > pr.right + 4 ||
-              ev.clientY < pr.top - 4 || ev.clientY > pr.bottom + 4;
-            if (outside && this.volBoostOpen && !this.volBoostClosing) {
-              if (this.volBoostLeaveTimer) window.clearTimeout(this.volBoostLeaveTimer);
-              this.volBoostLeaveTimer = window.setTimeout(() => {
-                this.volBoostLeaveTimer = 0;
-                if (this.volBoostOpen && !this.volBoostClosing && !this.volBoostDragging) {
-                  this.closeVolumeBoostPanel();
-                }
-              }, 130);
-            }
-          }
         };
         sliderWrap.addEventListener('pointerup', endDrag);
         sliderWrap.addEventListener('pointercancel', endDrag);
@@ -5247,30 +5425,6 @@
           const step = ev.deltaY < 0 ? 5 : -5;
           this.applyVolumeBoostPercent(this.volBoostPct + step, step > 0 && this.volBoostPct >= 200);
         }, { passive: false });
-
-        // Auto-collapse back into the Volume icon ONLY after launch settles & user genuinely enters then leaves the panel!
-        const armPanelHover = () => {
-          if (this.volBoostLeaveTimer) {
-            window.clearTimeout(this.volBoostLeaveTimer);
-            this.volBoostLeaveTimer = 0;
-          }
-          if (this.volBoostOpen && !this.volBoostClosing && performance.now() >= this.volBoostArmAtMs && this.volBoostU >= 0.92) {
-            this.volBoostEntered = true;
-          }
-        };
-        panel.addEventListener('pointerenter', armPanelHover, { passive: true });
-        panel.addEventListener('pointermove', armPanelHover, { passive: true });
-        panel.addEventListener('pointerleave', () => {
-          if (!this.volBoostEntered || this.volBoostDragging || !this.volBoostOpen || this.volBoostClosing) return;
-          if (performance.now() < this.volBoostArmAtMs) return;
-          if (this.volBoostLeaveTimer) window.clearTimeout(this.volBoostLeaveTimer);
-          this.volBoostLeaveTimer = window.setTimeout(() => {
-            this.volBoostLeaveTimer = 0;
-            if (this.volBoostOpen && !this.volBoostClosing && !this.volBoostDragging) {
-              this.closeVolumeBoostPanel();
-            }
-          }, 150);
-        }, { passive: true });
 
         this.playerEl.appendChild(panel);
         this.volBoostEl = panel;
@@ -5408,7 +5562,7 @@
       const rect = this.positionVolumeBoostPanel();
       if (!rect) return null;
 
-      const baseR = this.playerEl.classList.contains('ytp-big-mode') ? 20 : 18;
+      const baseR = rect.height * 0.5;
 
       if (active && anchorPill) {
         const volCx = this.volBoostOrigin ? this.volBoostOrigin.cx : (anchorPill.left + anchorPill.width * 0.5);
@@ -5421,7 +5575,7 @@
           this.volBoostVel,
           this.volBoostClosing
         );
-        const has3d = Math.abs(pose.dom.rx) > 0.04;
+        const has3d = Boolean(currentSettings.tilt3d) && Math.abs(pose.dom.rx) > 0.04;
         const tiltScale = pose.box.k > 0.5 ? Math.min(1, Math.max(0, (this.volBoostU - 0.25) / 0.5)) : 1.0;
         const tilt3d = has3d && tiltScale > 0.02
           ? `perspective(560px) rotateX(${(pose.dom.rx * tiltScale).toFixed(2)}deg) `
@@ -6218,7 +6372,9 @@
         Math.abs(tt.sc - 1.0) > 0.001 || Math.abs(tt.vsc) > 0.005;
 
       if (active) {
-        const tr = `perspective(680px) rotateY(${tt.ry.toFixed(2)}deg) rotateZ(${tt.rz.toFixed(2)}deg) scale(${tt.sc.toFixed(4)})`;
+        const tr = currentSettings.tilt3d
+          ? `perspective(680px) rotateY(${tt.ry.toFixed(2)}deg) rotateZ(${tt.rz.toFixed(2)}deg) scale(${tt.sc.toFixed(4)})`
+          : `scale(${tt.sc.toFixed(4)})`;
         this.setPopupTransform(tip, tr, '50% 100%');
         return true;
       }
@@ -6325,6 +6481,26 @@
         return pill;
       }
       return null;
+    }
+
+    triggerNormalVolumeBounce(dir, isMax, explicitPillEl = null) {
+      if (isMax) playVolumeMaxBounceSfx();
+      else playVolumeMinBounceSfx();
+
+      let targetEl = explicitPillEl;
+      if (!targetEl && this.chromeControls) {
+        const volArea = this.chromeControls.querySelector('.ytp-volume-area');
+        if (volArea) {
+          targetEl = volArea.closest('[data-yt-lg-pill="1"]') || volArea;
+        }
+      }
+      if (!targetEl || !targetEl.isConnected) return;
+      const sp = this.getOrCreateSpring(targetEl);
+      sp.shakeStartMs = performance.now();
+      sp.shakeDir = dir >= 0 ? 1 : -1;
+      if (this.isSleeping) this.wakeFromSleep();
+      this.markDirty(40);
+      this.ensureLoop();
     }
 
     getOrCreateSpring(el) {
@@ -6669,7 +6845,8 @@
           Math.abs(sp.vry) < 0.25 &&
           Math.abs(sp.rz) < 0.03 &&
           Math.abs(sp.vrz) < 0.2 &&
-          sp.pulse < 0.004;
+          sp.pulse < 0.004 &&
+          !(sp.shakeStartMs > 0 && (nowMs - sp.shakeStartMs) < 460);
         if (settled) {
           this.cancelPopupTransform(el);
           this.pillSprings.delete(el);
@@ -6722,6 +6899,18 @@
         }
         spTx = sp.tx;
         spTy = sp.ty;
+        if (sp.shakeStartMs > 0) {
+          const sAge = (performance.now() - sp.shakeStartMs) / 460;
+          if (sAge >= 0 && sAge < 1) {
+            const decay = Math.pow(1 - sAge, 1.35);
+            const wave = Math.sin(sAge * Math.PI * 6) * (sp.shakeDir || 1);
+            spTx += 11.5 * wave * decay;
+            spSx *= 1.0 + 0.055 * Math.abs(wave) * decay;
+            spSy *= 1.0 - 0.028 * Math.abs(wave) * decay;
+          } else {
+            sp.shakeStartMs = 0;
+          }
+        }
         pill.clickX = sp.glowX;
         pill.clickY = sp.glowY;
         pill.clickPulse = Math.min(1.0, sp.pulse);
@@ -6736,7 +6925,7 @@
       const rx = (sp ? sp.rx : 0.0) + (morph && morph.rx ? morph.rx : 0.0);
       const ry = (sp ? sp.ry : 0.0) + (morph && morph.ry ? morph.ry : 0.0);
       const rz = (sp ? sp.rz : 0.0) + (morph && morph.rz ? morph.rz : 0.0);
-      const allow3d = pill.isPopup || Boolean(sp && (sp.detached || sp.reordering));
+      const allow3d = Boolean(currentSettings.tilt3d) && (pill.isPopup || Boolean(sp && (sp.detached || sp.reordering)));
       const has3d = allow3d && (Math.abs(rx) > 0.03 || Math.abs(ry) > 0.03 || Math.abs(rz) > 0.02);
       const perspPx = pill.isPopup ? 560 : 720;
       const tilt3d = has3d
@@ -7575,6 +7764,21 @@
       }
       if (this.onDanmakuToggle) {
         this.playerEl.removeEventListener('yt-danmaku-toggle', this.onDanmakuToggle);
+        if (this.onDanmakuRepliesChange) {
+          this.playerEl.removeEventListener('yt-danmaku-replies-change', this.onDanmakuRepliesChange);
+        }
+        if (this.onDanmakuRepliesBump) {
+          this.playerEl.removeEventListener('yt-danmaku-replies-bump', this.onDanmakuRepliesBump);
+        }
+        if (this.onDanmakuToastChange) {
+          this.playerEl.removeEventListener('yt-danmaku-toast-change', this.onDanmakuToastChange);
+        }
+      }
+      if (this.onPopupWheel) {
+        document.removeEventListener('wheel', this.onPopupWheel, { capture: true });
+      }
+      if (this.onMuteKeyDown) {
+        document.removeEventListener('keydown', this.onMuteKeyDown, true);
       }
       this.playerEl.classList.remove('yt-lg-active', 'yt-lg-popup-glass', 'yt-lg-caption-glass', 'yt-lg-pinned', 'yt-lg-layout-edit', 'yt-lg-is-reordering', 'yt-lg-center-dragging', 'yt-lg-split-right', 'yt-lg-miniplayer', 'yt-lg-center-mode', 'yt-lg-center-hidden', 'yt-lg-has-captions', 'yt-lg-controls-exiting', 'yt-lg-controls-entering');
       this.playerEl.style.removeProperty('--yt-lg-ui-opacity');

@@ -641,6 +641,9 @@
     const pinBar = document.getElementById('pinControlBar');
     if (pinBar) pinBar.checked = Boolean(settings.pinControlBar);
 
+    const tilt3dToggle = document.getElementById('tilt3d');
+    if (tilt3dToggle) tilt3dToggle.checked = Boolean(settings.tilt3d);
+
     const layoutEditToggle = document.getElementById('layoutEdit');
     if (layoutEditToggle) layoutEditToggle.checked = Boolean(settings.layoutEdit);
     const resetLayoutBtn = document.getElementById('resetLayoutBtn');
@@ -1184,6 +1187,15 @@
       pinBar.addEventListener('change', () => {
         commitSettings((s) => {
           s.pinControlBar = pinBar.checked;
+        });
+      });
+    }
+
+    const tilt3dToggle = document.getElementById('tilt3d');
+    if (tilt3dToggle) {
+      tilt3dToggle.addEventListener('change', () => {
+        commitSettings((s) => {
+          s.tilt3d = tilt3dToggle.checked;
         });
       });
     }

@@ -46,6 +46,17 @@
   opacity: 1 !important;
 }
 
+/* KiraDan top-left replies popup (.ytp-popup.ytp-contextmenu.ytdm-replies-panel):
+ * strip native YouTube dark box so KiraGlass contextCanvas renders Liquid Glass / Blur / Clear seamlessly */
+.html5-video-player.yt-lg-active .ytp-popup.ytp-contextmenu.ytdm-replies-panel,
+.html5-video-player.yt-lg-active .ytdm-toast {
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
 /* While pinned and not hovering (.ytp-autohide), fade out ONLY the timeline so the control bar stays ultra-clean */
 .html5-video-player.yt-lg-active.yt-lg-pinned .ytp-progress-list::before,
 .html5-video-player.yt-lg-active.yt-lg-pinned .ytp-load-progress,
@@ -308,14 +319,23 @@
 
 /* Timeline: Zero-blur translucent additive (plus-lighter) white track/buffer over <video>,
    while keeping the red play progress bar 100% native normal blend on top!
-   All wrapper layers stay z-index: auto / transform: none so plus-lighter blends directly onto <video>. */
+   CRITICAL: Strip ALL stacking-context triggers (transform, will-change, contain, clip-path, filter)
+   on ALL 5 wrapper layers so hovering/dragging NEVER creates a z-index: 0 stacking context
+   that drops .ytp-progress-bar or .ytp-chapter-hover-container BEHIND <video> (z-index: 10)! */
 .html5-video-player.yt-lg-active .ytp-progress-bar-container,
 .html5-video-player.yt-lg-active .ytp-progress-bar,
 .html5-video-player.yt-lg-active .ytp-chapters-container,
-.html5-video-player.yt-lg-active .ytp-chapter-hover-container {
+.html5-video-player.yt-lg-active .ytp-chapter-hover-container,
+.html5-video-player.yt-lg-active .ytp-progress-list {
   z-index: auto !important;
   isolation: auto !important;
   mix-blend-mode: normal !important;
+  transform: none !important;
+  will-change: auto !important;
+  contain: none !important;
+  clip-path: none !important;
+  filter: none !important;
+  -webkit-filter: none !important;
 }
 
 .html5-video-player.yt-lg-active:not(.ytp-autohide):not(.yt-lg-fine-scrubbing) .ytp-progress-bar-container,
@@ -373,6 +393,11 @@
 .html5-video-player.yt-lg-active .ytp-progress-bar-container:hover .ytp-progress-list {
   height: 5px !important;
   top: 0 !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-progress-bar-container .ytp-chapter-hover-container:hover .ytp-progress-list {
+  height: 6px !important;
+  top: -0.5px !important;
 }
 
 .html5-video-player.yt-lg-active .ytp-progress-bar-container .ytp-progress-list::before {
@@ -568,7 +593,7 @@
 .yt-lg-context-canvas {
   position: fixed !important;
   pointer-events: none !important;
-  z-index: 2019 !important;
+  z-index: 2019;
   display: block !important;
   user-select: none !important;
   opacity: 0;
@@ -1683,15 +1708,22 @@ html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview) .ytp-toolti
   animation: ytLgVolMaxPulse 1.35s ease-in-out infinite !important;
 }
 
-/* Ultra-compact Floating Liquid Glass Normalize Unlock Panel (backed by unified WebGL glass) */
+/* Hide stray "Mute (m)" hover tooltip when hovering Volume button or while Normalize Unlock capsule is open */
+.html5-video-player.yt-lg-active.yt-lg-volboost-open .ytp-tooltip:not(.ytp-preview),
+.html5-video-player.yt-lg-active:has(.ytp-mute-button:hover) .ytp-tooltip:not(.ytp-preview) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Ultra-compact Floating Liquid Glass Normalize Unlock Capsule (backed by unified WebGL glass) */
 .yt-lg-volboost-panel {
   position: absolute !important;
   z-index: 63 !important;
-  width: 268px !important;
+  width: 246px !important;
   max-width: calc(100% - 24px) !important;
   box-sizing: border-box !important;
-  padding: 9px 13px 8px !important;
-  border-radius: 18px !important;
+  padding: 9px 20px !important;
+  border-radius: 999px !important;
   background: transparent !important;
   color: #ffffff !important;
   font-family: "YouTube Noto", "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
@@ -1699,16 +1731,15 @@ html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview) .ytp-toolti
   -webkit-user-select: none !important;
   pointer-events: auto !important;
   will-change: transform, opacity;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.44) !important;
   --vb-norm: 100%;
   --vb-boost: 0%;
   --vb-pos: 50%;
 }
 
 .html5-video-player.ytp-big-mode .yt-lg-volboost-panel {
-  width: 302px !important;
-  padding: 10px 15px 9px !important;
-  border-radius: 20px !important;
+  width: 278px !important;
+  padding: 10px 24px !important;
+  border-radius: 999px !important;
 }
 
 /* Dual-zone 0%..100% (white) | 100%..200% (red boost danger zone) interactive slider */
@@ -1724,11 +1755,15 @@ html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview) .ytp-toolti
 .yt-lg-volboost-track {
   position: relative !important;
   width: 100% !important;
-  height: 6px !important;
+  height: 3px !important;
   border-radius: 999px !important;
   overflow: hidden !important;
   display: flex !important;
   background: transparent !important;
+}
+
+.html5-video-player.ytp-big-mode .yt-lg-volboost-track {
+  height: 4px !important;
 }
 
 .yt-lg-volboost-zone-normal {
@@ -1742,7 +1777,7 @@ html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview) .ytp-toolti
   position: relative !important;
   width: 50% !important;
   height: 100% !important;
-  background: rgba(255, 48, 62, 0.30) !important;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 72, 86, 0.30) 34%, rgba(255, 18, 36, 0.56) 100%) !important;
 }
 
 .yt-lg-volboost-fill-normal {
@@ -1762,71 +1797,41 @@ html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview) .ytp-toolti
   top: 0 !important;
   bottom: 0 !important;
   width: var(--vb-boost, 0%) !important;
-  background: linear-gradient(90deg, #ff4757 0%, #ff1428 100%) !important;
+  background: linear-gradient(90deg, #ffffff 0%, #ff8590 18%, #ff3848 52%, #ff0018 100%) !important;
   border-radius: 0 999px 999px 0 !important;
   pointer-events: none !important;
 }
 
 .yt-lg-volboost-divider {
-  position: absolute !important;
-  left: 50% !important;
-  top: 50% !important;
-  width: 2px !important;
-  height: 12px !important;
-  transform: translate(-50%, -50%) !important;
-  border-radius: 999px !important;
-  background: rgba(255, 255, 255, 0.85) !important;
-  pointer-events: none !important;
-  z-index: 2 !important;
+  display: none !important;
 }
 
 .yt-lg-volboost-thumb {
   position: absolute !important;
   top: 50% !important;
   left: var(--vb-pos, 50%) !important;
-  width: 15px !important;
-  height: 15px !important;
+  width: 12px !important;
+  height: 12px !important;
   border-radius: 999px !important;
   background: #ffffff !important;
-  border: 2px solid rgba(255, 255, 255, 0.96) !important;
+  border: none !important;
+  box-shadow: none !important;
   transform: translate(-50%, -50%) !important;
   pointer-events: none !important;
   z-index: 3 !important;
-  transition: transform 0.14s cubic-bezier(0.22, 1.4, 0.36, 1), border-color 0.14s ease, background-color 0.14s ease !important;
+  transition: transform 0.14s cubic-bezier(0.22, 1.4, 0.36, 1), background-color 0.14s ease !important;
+}
+
+.html5-video-player.ytp-big-mode .yt-lg-volboost-thumb {
+  width: 15px !important;
+  height: 15px !important;
 }
 
 .yt-lg-volboost-slider-wrap:hover .yt-lg-volboost-thumb,
 .yt-lg-volboost-panel.is-dragging .yt-lg-volboost-thumb {
-  transform: translate(-50%, -50%) scale(1.2) !important;
+  transform: translate(-50%, -50%) scale(1.16) !important;
 }
 
 .yt-lg-volboost-panel.is-boosted .yt-lg-volboost-thumb {
-  background: #fff5f6 !important;
-  border-color: #ff1e2e !important;
-}
-
-.yt-lg-volboost-warn {
-  display: flex !important;
-  align-items: flex-start !important;
-  gap: 5px !important;
-  margin-top: 5px !important;
-  padding-top: 5px !important;
-  border-top: 1px solid rgba(255, 255, 255, 0.14) !important;
-  font-size: 10.5px !important;
-  font-weight: 500 !important;
-  line-height: 1.24 !important;
-  color: rgba(255, 218, 184, 0.88) !important;
-  transition: color 0.18s ease !important;
-}
-
-.yt-lg-volboost-panel.is-boosted .yt-lg-volboost-warn {
-  color: #ff6b76 !important;
-}
-
-.yt-lg-volboost-warn svg {
-  width: 12.5px !important;
-  height: 12.5px !important;
-  flex: 0 0 auto !important;
-  margin-top: 1px !important;
-  display: block !important;
+  background: #ff2a3c !important;
 }

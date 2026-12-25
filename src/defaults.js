@@ -35,6 +35,7 @@
     shapePaddingPx: 0,         // -4 .. 6 (fine-tune capsule inset/outset)
     rightControlsMode: 'grouped', // 'grouped' | 'split'
     pinControlBar: false,      // Keep bottom video control bar pinned & visible even when not hovering
+    tilt3d: true,              // Enable 3D perspective bend/tilt across popup, morph, tooltip, & drag animations
     layoutEdit: false,         // Enable pull-to-detach iPhone-style layout arrangement on player bar
     customLayout: { leftOrder: [], rightOrder: [] }, // Per-profile custom slot ordering for control bar
     subtitleScale: 1.2,        // 0.6 .. 1.8 (custom font scale for Liquid Glass subtitles)
@@ -83,6 +84,7 @@
         shapePaddingPx: 0,
         rightControlsMode: 'grouped',
         pinControlBar: false,
+        tilt3d: true,
         layoutEdit: false,
         customLayout: { leftOrder: [], rightOrder: [] },
         subtitleScale: 1.2,
@@ -189,6 +191,7 @@
         ? src.rightControlsMode
         : DEFAULT_SETTINGS.rightControlsMode,
       pinControlBar: typeof src.pinControlBar === 'boolean' ? src.pinControlBar : DEFAULT_SETTINGS.pinControlBar,
+      tilt3d: typeof src.tilt3d === 'boolean' ? src.tilt3d : DEFAULT_SETTINGS.tilt3d,
       layoutEdit: typeof src.layoutEdit === 'boolean' ? src.layoutEdit : DEFAULT_SETTINGS.layoutEdit,
       customLayout: sanitizeCustomLayout(src.customLayout),
       subtitleScale: clamp(src.subtitleScale, 0.6, 1.8, DEFAULT_SETTINGS.subtitleScale),
