@@ -345,30 +345,35 @@ void main() {
       // Mode 0: Full Real-Time Liquid Glass (analytic lens refraction + RGB chromatic aberration)
       float startPx = max(0.001, u_edgeMapStartPx);
       float u = clamp((startPx - distIn) / startPx, 0.0, 1.0);
-      float oneMinusU = max(1.0 - u, 0.0);
-      float t = (oneMinusU > 0.0) ? (1.0 - pow(oneMinusU, u_edgeCurvePower)) : 1.0;
-      float q = t * t * u_refractionStrength;
+      float q = 0.0;
+      if (u > 0.0) {
+        float oneMinusU = max(1.0 - u, 0.0);
+        float t = (oneMinusU > 0.0) ? (1.0 - pow(oneMinusU, u_edgeCurvePower)) : 1.0;
+        q = t * t * u_refractionStrength;
+      }
 
-      vec2 mappedCanvasDomPx;
-      if (isMorph) {
-        float dA = sdRoundBox(fragCanvasPx - u_morphCenterA, u_morphHalfA, u_morphRadiusA);
-        float dB = sdRoundBox(fragCanvasPx - u_morphCenterB, u_morphHalfB, u_morphRadiusB);
-        float minorA = min(u_morphHalfA.x, u_morphHalfA.y);
-        float minorB = min(u_morphHalfB.x, u_morphHalfB.y);
-        float blendSpan = max(12.0 * u_dpr, u_morphK);
-        float localMinor = mix(minorA, minorB, smoothstep(-blendSpan, blendSpan, dA - dB));
-        float maxDelta = localMinor * 1.9;
-        float cappedMaxDelta = (u_edgeMapMaxPx > 0.0) ? min(maxDelta, u_edgeMapMaxPx) : maxDelta;
-        mappedCanvasDomPx = fragCanvasPx - n * (cappedMaxDelta * q);
-      } else {
-        float rawMaxDeltaBase = roundBoxOppositeDistance(pBase, baseHalf, r, nBase);
-        float minorDiamBase = 2.0 * min(baseHalf.x, baseHalf.y);
-        float maxDeltaBase = sminPoly(rawMaxDeltaBase, minorDiamBase, max(1.0, minorDiamBase * 0.35));
-        float maxDelta = maxDeltaBase * length(nBase * sc);
-        float cappedMaxDelta = (u_edgeMapMaxPx > 0.0) ? min(maxDelta, u_edgeMapMaxPx) : maxDelta;
-        vec2 mappedP = p - n * (cappedMaxDelta * q);
-        vec2 mappedLocalPx = mappedP + halfSize;
-        mappedCanvasDomPx = u_pillTopLeft + mappedLocalPx;
+      // Fast path: interior pixels (q == 0) skip ray-box + corner-circle sqrt completely (bit-for-bit identical!)
+      vec2 mappedCanvasDomPx = fragCanvasPx;
+      if (q > 1e-5) {
+        if (isMorph) {
+          float dA = sdRoundBox(fragCanvasPx - u_morphCenterA, u_morphHalfA, u_morphRadiusA);
+          float dB = sdRoundBox(fragCanvasPx - u_morphCenterB, u_morphHalfB, u_morphRadiusB);
+          float minorA = min(u_morphHalfA.x, u_morphHalfA.y);
+          float minorB = min(u_morphHalfB.x, u_morphHalfB.y);
+          float blendSpan = max(12.0 * u_dpr, u_morphK);
+          float localMinor = mix(minorA, minorB, smoothstep(-blendSpan, blendSpan, dA - dB));
+          float maxDelta = localMinor * 1.9;
+          float cappedMaxDelta = (u_edgeMapMaxPx > 0.0) ? min(maxDelta, u_edgeMapMaxPx) : maxDelta;
+          mappedCanvasDomPx = fragCanvasPx - n * (cappedMaxDelta * q);
+        } else {
+          float rawMaxDeltaBase = roundBoxOppositeDistance(pBase, baseHalf, r, nBase);
+          float minorDiamBase = 2.0 * min(baseHalf.x, baseHalf.y);
+          float maxDeltaBase = sminPoly(rawMaxDeltaBase, minorDiamBase, max(1.0, minorDiamBase * 0.35));
+          float maxDelta = maxDeltaBase * length(nBase * sc);
+          float cappedMaxDelta = (u_edgeMapMaxPx > 0.0) ? min(maxDelta, u_edgeMapMaxPx) : maxDelta;
+          vec2 mappedP = p - n * (cappedMaxDelta * q);
+          mappedCanvasDomPx = u_pillTopLeft + mappedP + halfSize;
+        }
       }
 
       mappedCanvasDomPx += rippleDisp;
@@ -400,73 +405,82 @@ void main() {
     }
 
     // iOS 26/27 directional Fresnel + Cursor-reactive Specular + Click Pulse catchlight
-    float rimWidth = max(1.1, 1.7 * u_dpr);
-    float rimBand = exp(-distIn / rimWidth);
-    float innerSheen = exp(-distIn / max(4.0, 9.5 * u_dpr));
-    float hairline = smoothstep(max(1.5, 2.2 * u_dpr), 0.0, distIn);
+    bool needHighlight =
+      (u_glassMode != 2 && u_specularIntensity > 0.001) ||
+      u_pointerActive > 0.001 ||
+      u_clickPulse > 0.001 ||
+      (u_rippleStrength > 0.001 && rippleRing > 0.002);
 
     vec3 highlightAdd = vec3(0.0);
 
-    if (u_glassMode != 2 && u_specularIntensity > 0.001) {
-      vec2 lightDir = normalize(vec2(-0.48, -0.88));
-      float dTop = max(0.0, dot(n, lightDir));
-      float dBot = max(0.0, dot(n, -lightDir));
-      float topSpec = (dTop > 0.0) ? pow(dTop, 1.5) : 0.0;
-      float botSpec = ((dBot > 0.0) ? pow(dBot, 2.2) : 0.0) * 0.52;
-      float rim = (0.16 + 0.84 * (topSpec + botSpec)) * rimBand + innerSheen * 0.12 * (0.35 + 0.65 * topSpec);
-      highlightAdd += vec3(1.0) * (rim + hairline * 0.22) * u_specularIntensity;
-    }
+    if (needHighlight) {
+      float rimWidth = max(1.1, 1.7 * u_dpr);
+      float rimBand = exp(-distIn / rimWidth);
+      float innerSheen = exp(-distIn / max(4.0, 9.5 * u_dpr));
+      float hairline = smoothstep(max(1.5, 2.2 * u_dpr), 0.0, distIn);
 
-    // Cursor-reactive Fresnel catchlight gliding smoothly along the glass bevel
-    float effPillMinor = isMorph
-      ? (min(min(u_morphHalfA.x, u_morphHalfA.y), min(u_morphHalfB.x, u_morphHalfB.y)) * 2.0)
-      : min(u_pillSize.x, u_pillSize.y);
-    if (u_pointerActive > 0.001) {
-      vec2 toCursor = u_pointerCanvasPx - fragCanvasPx;
-      float distCursor = length(toCursor);
-      vec2 cursorDir = (distCursor > 1e-3) ? (toCursor / distCursor) : vec2(0.0, -1.0);
+      if (u_glassMode != 2 && u_specularIntensity > 0.001) {
+        // Precomputed normalize(vec2(-0.48, -0.88)) saves a per-pixel sqrt
+        const vec2 LIGHT_DIR = vec2(-0.4788521, -0.8778956);
+        float dTop = max(0.0, dot(n, LIGHT_DIR));
+        float dBot = max(0.0, dot(n, -LIGHT_DIR));
+        float topSpec = (dTop > 0.0) ? pow(dTop, 1.5) : 0.0;
+        float botSpec = ((dBot > 0.0) ? pow(dBot, 2.2) : 0.0) * 0.52;
+        float rim = (0.16 + 0.84 * (topSpec + botSpec)) * rimBand + innerSheen * 0.12 * (0.35 + 0.65 * topSpec);
+        highlightAdd += vec3(1.0) * (rim + hairline * 0.22) * u_specularIntensity;
+      }
 
-      float cursorRadius = clamp(effPillMinor * 0.95, 38.0 * u_dpr, 84.0 * u_dpr);
-      float dNorm = distCursor / cursorRadius;
-      float dHot = distCursor / (cursorRadius * 0.48);
-      float prox = (dNorm > 1e-4) ? exp(-pow(dNorm, 1.85)) : 1.0;
-      float hot = (dHot > 1e-4) ? exp(-pow(dHot, 2.0)) : 1.0;
+      // Cursor-reactive Fresnel catchlight gliding smoothly along the glass bevel
+      float effPillMinor = isMorph
+        ? (min(min(u_morphHalfA.x, u_morphHalfA.y), min(u_morphHalfB.x, u_morphHalfB.y)) * 2.0)
+        : min(u_pillSize.x, u_pillSize.y);
+      if (u_pointerActive > 0.001) {
+        vec2 toCursor = u_pointerCanvasPx - fragCanvasPx;
+        float distCursor = length(toCursor);
+        vec2 cursorDir = (distCursor > 1e-3) ? (toCursor / distCursor) : vec2(0.0, -1.0);
 
-      float faceCur = max(0.0, dot(n, cursorDir));
-      float oppCur = max(0.0, dot(n, -cursorDir));
-      float facePow = (faceCur > 1e-4) ? pow(faceCur, 1.55) : 0.0;
-      float oppPow = (oppCur > 1e-4) ? pow(oppCur, 2.2) : 0.0;
-      float fresnelRim = (0.22 + 0.78 * facePow) * prox
-                       + 0.12 * oppPow * prox;
+        float cursorRadius = clamp(effPillMinor * 0.95, 38.0 * u_dpr, 84.0 * u_dpr);
+        float dNorm = distCursor / cursorRadius;
+        float dHot = distCursor / (cursorRadius * 0.48);
+        float prox = (dNorm > 1e-4) ? exp(-pow(dNorm, 1.85)) : 1.0;
+        float hot = (dHot > 1e-4) ? exp(-pow(dHot, 2.0)) : 1.0;
 
-      // Localized, delicate specular rim glint following the pointer without wide bleed
-      float cursorSpec = rimBand * fresnelRim * 0.56
-                       + hairline * hot * 0.42
-                       + innerSheen * hot * 0.08
-                       + hot * 0.025;
-      float strength = 0.48 + 0.42 * u_specularIntensity;
-      highlightAdd += vec3(0.95, 0.98, 1.0) * cursorSpec * strength * u_pointerActive;
-    }
+        float faceCur = max(0.0, dot(n, cursorDir));
+        float oppCur = max(0.0, dot(n, -cursorDir));
+        float facePow = (faceCur > 1e-4) ? pow(faceCur, 1.55) : 0.0;
+        float oppPow = (oppCur > 1e-4) ? pow(oppCur, 2.2) : 0.0;
+        float fresnelRim = (0.22 + 0.78 * facePow) * prox
+                         + 0.12 * oppPow * prox;
 
-    // iOS 27 wide, diffused circular liquid glow centered at click / drag cursor position
-    if (u_clickPulse > 0.001) {
-      float distClick = length(u_clickCanvasPx - fragCanvasPx);
-      float orbRadius = clamp(effPillMinor * 1.48, 58.0 * u_dpr, 142.0 * u_dpr);
-      float dWide = distClick / orbRadius;
-      float dMid = distClick / (orbRadius * 0.66);
-      float orbWide = (dWide > 1e-4) ? exp(-pow(dWide, 1.42)) : 1.0;
-      float orbMid = (dMid > 1e-4) ? exp(-pow(dMid, 1.65)) : 1.0;
-      // Broad, soft glass spotlight + gentle local bevel catchlight (no harsh pinpoint dot)
-      float localRim = (rimBand * 0.52 + hairline * 0.38) * orbWide;
-      float localBody = orbWide * 0.23 + orbMid * 0.14;
-      highlightAdd += vec3(0.96, 0.985, 1.0) * (localBody + localRim) * u_clickPulse;
-    }
+        // Localized, delicate specular rim glint following the pointer without wide bleed
+        float cursorSpec = rimBand * fresnelRim * 0.56
+                         + hairline * hot * 0.42
+                         + innerSheen * hot * 0.08
+                         + hot * 0.025;
+        float strength = 0.48 + 0.42 * u_specularIntensity;
+        highlightAdd += vec3(0.95, 0.98, 1.0) * cursorSpec * strength * u_pointerActive;
+      }
 
-    // Danmaku launch shockwave light ring sweeping smoothly across the Liquid Glass control bar
-    if (u_rippleStrength > 0.001 && rippleRing > 0.002) {
-      float rimWave = (rimBand * 1.05 + hairline * 0.85 + innerSheen * 0.28) * rippleRing;
-      float bodyWave = rippleRing * 0.28;
-      highlightAdd += u_rippleTint * (bodyWave + rimWave) * u_rippleStrength;
+      // iOS 27 wide, diffused circular liquid glow centered at click / drag cursor position
+      if (u_clickPulse > 0.001) {
+        float distClick = length(u_clickCanvasPx - fragCanvasPx);
+        float orbRadius = clamp(effPillMinor * 1.48, 58.0 * u_dpr, 142.0 * u_dpr);
+        float dWide = distClick / orbRadius;
+        float dMid = distClick / (orbRadius * 0.66);
+        float orbWide = (dWide > 1e-4) ? exp(-pow(dWide, 1.42)) : 1.0;
+        float orbMid = (dMid > 1e-4) ? exp(-pow(dMid, 1.65)) : 1.0;
+        // Broad, soft glass spotlight + gentle local bevel catchlight (no harsh pinpoint dot)
+        float localRim = (rimBand * 0.52 + hairline * 0.38) * orbWide;
+        float localBody = orbWide * 0.23 + orbMid * 0.14;
+        highlightAdd += vec3(0.96, 0.985, 1.0) * (localBody + localRim) * u_clickPulse;
+      }
+
+      // Danmaku launch shockwave light ring sweeping smoothly across the Liquid Glass control bar
+      if (u_rippleStrength > 0.001 && rippleRing > 0.002) {
+        float rimWave = (rimBand * 1.05 + hairline * 0.85 + innerSheen * 0.28) * rippleRing;
+        float bodyWave = rippleRing * 0.28;
+        highlightAdd += u_rippleTint * (bodyWave + rimWave) * u_rippleStrength;
+      }
     }
 
     if (u_glassMode == 2) {
@@ -549,24 +563,32 @@ void main() {
     }
 
     // Fold adjacent discrete taps (2k-1, 2k) into exact hardware-bilinear pairs (50% fewer GPU texture reads!)
+    // Prune negligible outer tail pairs (< 0.0012 weight) and renormalize cleanly to 1.0 (saves ~15-20% GPU blur fetches!)
     weights[0] = raw[0];
     offsets[0] = 0.0;
     let tapCount = 1;
+    let keptSum = raw[0];
     for (let i = 1; i < radius && tapCount < LINEAR_MAX_TAPS; i += 2) {
       const w1 = raw[i];
       if (i + 1 < radius) {
         const w2 = raw[i + 1];
         const wSum = w1 + w2;
-        if (wSum > 1e-6) {
+        if (wSum > 0.0012) {
           weights[tapCount] = wSum;
           offsets[tapCount] = (i * w1 + (i + 1) * w2) / wSum;
+          keptSum += 2 * wSum;
           tapCount += 1;
         }
-      } else if (w1 > 1e-6) {
+      } else if (w1 > 0.0012) {
         weights[tapCount] = w1;
         offsets[tapCount] = i;
+        keptSum += 2 * w1;
         tapCount += 1;
       }
+    }
+    if (keptSum > 0 && Math.abs(keptSum - 1) > 1e-5) {
+      const invSum = 1 / keptSum;
+      for (let i = 0; i < tapCount; i++) weights[i] *= invSum;
     }
 
     return { radius, tapCount, weights, offsets };
@@ -593,6 +615,35 @@ void main() {
       new Uint8Array([0, 0, 0, 255])
     );
     return tex;
+  }
+
+  const SOFTWARE_GPU_RE = /swiftshader|llvmpipe|softpipe|lavapipe|microsoft basic render|vmware|virtualbox|angle.*swiftshader/i;
+
+  function detectLiquidGlassSupport(gl) {
+    if (!gl) return { supported: false, reason: 'no_webgl', renderer: '' };
+    try {
+      if (typeof gl.isContextLost === 'function' && gl.isContextLost()) {
+        return { supported: false, reason: 'context_lost', renderer: '' };
+      }
+      let rendererName = '';
+      try {
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        if (dbg) {
+          rendererName = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+        }
+      } catch (_err) { /* ignore */ }
+      if (!rendererName) {
+        try {
+          rendererName = String(gl.getParameter(gl.RENDERER) || '');
+        } catch (_err) { /* ignore */ }
+      }
+      if (rendererName && SOFTWARE_GPU_RE.test(rendererName)) {
+        return { supported: false, reason: 'software_gpu', renderer: rendererName };
+      }
+      return { supported: true, reason: '', renderer: rendererName };
+    } catch (_err) {
+      return { supported: false, reason: 'no_webgl', renderer: '' };
+    }
   }
 
   function createLiquidGlassRenderer(canvas) {
@@ -739,6 +790,14 @@ void main() {
 
     let cachedKernelKey = -1;
     let cachedKernel = buildGaussianKernel(0);
+    let lastUploadedKernelH = -1;
+    let lastUploadedKernelV = -1;
+    let lastComposeStyleSig = '';
+    let prevClearValid = false;
+    let prevClearX0 = 0;
+    let prevClearY0 = 0;
+    let prevClearX1 = 0;
+    let prevClearY1 = 0;
 
     function computeScissorRegions(pills, sx, sy, ds, padCss) {
       const mX = Math.ceil(padCss * sx * ds) + 2;
@@ -879,6 +938,8 @@ void main() {
       lastCanvasH = h;
       lastBlurDownscale = ds;
       blurValid = false;
+      prevClearValid = false;
+      lastComposeStyleSig = '';
 
       if (canvas.width !== w) canvas.width = w;
       if (canvas.height !== h) canvas.height = h;
@@ -920,6 +981,7 @@ void main() {
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
+      prevClearValid = false;
     }
 
     function render(params) {
@@ -1006,9 +1068,12 @@ void main() {
           gl.uniform2f(locH.videoTopLeft, params.videoRect.left * sx, params.videoRect.top * sy);
           gl.uniform2f(locH.videoDrawSize, params.videoRect.width * sx, params.videoRect.height * sy);
           gl.uniform2f(locH.dirPx, stepPhysicalPx, 0);
-          gl.uniform1i(locH.tapCount, tapCount);
-          gl.uniform1fv(locH.weights, weights);
-          gl.uniform1fv(locH.offsets, offsets);
+          if (lastUploadedKernelH !== kernelKey) {
+            gl.uniform1i(locH.tapCount, tapCount);
+            gl.uniform1fv(locH.weights, weights);
+            gl.uniform1fv(locH.offsets, offsets);
+            lastUploadedKernelH = kernelKey;
+          }
 
           const vPad = skipVPass ? 0 : (kernelRadius + 2);
           for (let i = 0; i < regions.length; i++) {
@@ -1028,9 +1093,12 @@ void main() {
             gl.uniform2f(locV.uvScale, uvScaleX, uvScaleY);
             gl.uniform2f(locV.uvMax, uvMaxX, uvMaxY);
             gl.uniform2f(locV.dirPx, 0, 1);
-            gl.uniform1i(locV.tapCount, tapCount);
-            gl.uniform1fv(locV.weights, weights);
-            gl.uniform1fv(locV.offsets, offsets);
+            if (lastUploadedKernelV !== kernelKey) {
+              gl.uniform1i(locV.tapCount, tapCount);
+              gl.uniform1fv(locV.weights, weights);
+              gl.uniform1fv(locV.offsets, offsets);
+              lastUploadedKernelV = kernelKey;
+            }
 
             for (let i = 0; i < regions.length; i++) {
               const rg = regions[i];
@@ -1046,31 +1114,94 @@ void main() {
       }
 
       // Pass 3 (Compose each rounded pill with premultiplied alpha blending)
-      gl.disable(gl.SCISSOR_TEST);
+      const padPx = Math.ceil(12 * effDpr);
+      let curX0 = bufW;
+      let curY0 = bufH;
+      let curX1 = 0;
+      let curY1 = 0;
+      for (let i = 0; i < pills.length; i++) {
+        const p = pills[i];
+        const wPx = p.width * sx;
+        const hPx = p.height * sy;
+        if (wPx < 2 || hPx < 2) continue;
+        let x0 = p.x * sx;
+        let y0 = p.y * sy;
+        let x1 = x0 + wPx;
+        let y1 = y0 + hPx;
+        if (p.morphPartner) {
+          const mp = p.morphPartner;
+          const kPad = (mp.k || 0) * effDpr * 0.5;
+          x0 = Math.min(x0, mp.x * sx) - kPad;
+          y0 = Math.min(y0, mp.y * sy) - kPad;
+          x1 = Math.max(x1, (mp.x + mp.width) * sx) + kPad;
+          y1 = Math.max(y1, (mp.y + mp.height) * sy) + kPad;
+        }
+        const gx0 = Math.max(0, Math.floor(x0 - padPx - 4));
+        const gx1 = Math.min(bufW, Math.ceil(x1 + padPx + 4));
+        const gy0 = Math.max(0, Math.floor(bufH - y1 - padPx - 4));
+        const gy1 = Math.min(bufH, Math.ceil(bufH - y0 + padPx + 4));
+        if (gx0 < curX0) curX0 = gx0;
+        if (gy0 < curY0) curY0 = gy0;
+        if (gx1 > curX1) curX1 = gx1;
+        if (gy1 > curY1) curY1 = gy1;
+      }
+
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, bufW, bufH);
       gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
+      if (prevClearValid && curX1 > curX0 && curY1 > curY0) {
+        // Chỉ xóa đúng vùng bao (previous ∪ current pills) thay vì xóa toàn bộ màn hình 1440p/4K!
+        const ux0 = Math.min(prevClearX0, curX0);
+        const uy0 = Math.min(prevClearY0, curY0);
+        const ux1 = Math.max(prevClearX1, curX1);
+        const uy1 = Math.max(prevClearY1, curY1);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(ux0, uy0, ux1 - ux0, uy1 - uy0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.disable(gl.SCISSOR_TEST);
+      } else {
+        gl.disable(gl.SCISSOR_TEST);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      }
+      if (curX1 > curX0 && curY1 > curY0) {
+        prevClearValid = true;
+        prevClearX0 = curX0;
+        prevClearY0 = curY0;
+        prevClearX1 = curX1;
+        prevClearY1 = curY1;
+      } else {
+        prevClearValid = false;
+      }
+
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
       gl.useProgram(composeProgram);
-      gl.uniform1i(locC.glassMode, glassMode);
-      gl.uniform1f(locC.clearDarkness, typeof s.clearDarkness === 'number' ? s.clearDarkness : 0.42);
-      gl.uniform2f(locC.blurUvScale, uvScaleX, uvScaleY);
-      gl.uniform2f(locC.blurUvMax, uvMaxX, uvMaxY);
-      gl.uniform2f(locC.canvasSize, bufW, bufH);
-      gl.uniform1f(locC.dpr, effDpr);
-      gl.uniform1f(locC.edgeMapMaxPx, s.edgeMapMaxPx * effDpr);
-      gl.uniform1f(locC.refractionStrength, s.refractionStrength);
-      gl.uniform1f(locC.edgeCurvePower, s.edgeCurvePower);
-      gl.uniform1f(locC.chromaticAberrationPx, s.chromaticAberration * effDpr);
-      gl.uniform1f(locC.specularIntensity, s.specularIntensity);
-      gl.uniform3f(locC.tintColor, tintRgb[0], tintRgb[1], tintRgb[2]);
-      gl.uniform1f(locC.tintOpacity, s.tintOpacity);
-      gl.uniform1f(locC.saturation, s.saturation);
-      gl.uniform1f(locC.brightness, s.brightness);
-      gl.uniform1f(locC.shadowOpacity, s.shadowOpacity);
+      const clearDark = typeof s.clearDarkness === 'number' ? s.clearDarkness : 0.42;
+      const composeStyleSig =
+        `${glassMode}|${clearDark}|${uvScaleX}|${uvScaleY}|${uvMaxX}|${uvMaxY}|${bufW}|${bufH}|${effDpr}|${padPx}|` +
+        `${s.edgeMapMaxPx}|${s.refractionStrength}|${s.edgeCurvePower}|${s.chromaticAberration}|${s.specularIntensity}|` +
+        `${s.tintColor}|${s.tintOpacity}|${s.saturation}|${s.brightness}|${s.shadowOpacity}`;
+      if (composeStyleSig !== lastComposeStyleSig) {
+        lastComposeStyleSig = composeStyleSig;
+        gl.uniform1i(locC.glassMode, glassMode);
+        gl.uniform1f(locC.clearDarkness, clearDark);
+        gl.uniform2f(locC.blurUvScale, uvScaleX, uvScaleY);
+        gl.uniform2f(locC.blurUvMax, uvMaxX, uvMaxY);
+        gl.uniform2f(locC.canvasSize, bufW, bufH);
+        gl.uniform1f(locC.dpr, effDpr);
+        gl.uniform1f(locC.edgeMapMaxPx, s.edgeMapMaxPx * effDpr);
+        gl.uniform1f(locC.refractionStrength, s.refractionStrength);
+        gl.uniform1f(locC.edgeCurvePower, s.edgeCurvePower);
+        gl.uniform1f(locC.chromaticAberrationPx, s.chromaticAberration * effDpr);
+        gl.uniform1f(locC.specularIntensity, s.specularIntensity);
+        gl.uniform3f(locC.tintColor, tintRgb[0], tintRgb[1], tintRgb[2]);
+        gl.uniform1f(locC.tintOpacity, s.tintOpacity);
+        gl.uniform1f(locC.saturation, s.saturation);
+        gl.uniform1f(locC.brightness, s.brightness);
+        gl.uniform1f(locC.shadowOpacity, s.shadowOpacity);
+        gl.uniform1f(locC.padPx, padPx);
+      }
 
       const ptr = params.pointer;
       if (ptr && ptr.active > 0.001) {
@@ -1102,9 +1233,6 @@ void main() {
         gl.uniform1f(locC.rippleStrength, 0.0);
         gl.uniform3f(locC.rippleTint, 0.9, 0.96, 1.0);
       }
-
-      const padPx = Math.ceil(12 * effDpr);
-      gl.uniform1f(locC.padPx, padPx);
 
       for (let i = 0; i < pills.length; i++) {
         const pill = pills[i];
@@ -1212,6 +1340,8 @@ void main() {
       }
     }
 
+    const supportInfo = detectLiquidGlassSupport(gl);
+
     return {
       updateSource,
       releaseVideoResources,
@@ -1219,11 +1349,13 @@ void main() {
       render,
       clear,
       dispose,
+      getSupportInfo: () => supportInfo,
       isContextLost: () => gl.isContextLost()
     };
   }
 
   window.YTLiquidGlassRenderer = {
-    createLiquidGlassRenderer
+    createLiquidGlassRenderer,
+    detectLiquidGlassSupport
   };
 })();

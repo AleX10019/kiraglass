@@ -11,8 +11,28 @@
     sanitizeProfilesStore,
     createProfileId
   } = window.YTLiquidGlassConfig;
-  const { createLiquidGlassRenderer } = window.YTLiquidGlassRenderer;
+  const { createLiquidGlassRenderer, detectLiquidGlassSupport } = window.YTLiquidGlassRenderer;
   const { t: i18nT, normalizeLanguage } = window.YTLiquidGlassI18n;
+  const LIQUID_SUPPORT_KEY = 'ytLgLiquidSupport';
+  let liquidSupported = true;
+
+  function probePopupLiquidSupport() {
+    try {
+      const c = document.createElement('canvas');
+      c.width = 2;
+      c.height = 2;
+      const gl = c.getContext('webgl2', { powerPreference: 'high-performance' })
+        || c.getContext('webgl', { powerPreference: 'high-performance' });
+      if (!gl) return false;
+      if (typeof detectLiquidGlassSupport === 'function') {
+        const info = detectLiquidGlassSupport(gl);
+        return Boolean(info && info.supported);
+      }
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
 
   let settings = mergeSettings(DEFAULT_SETTINGS);
   const tr = (key, vars) => i18nT(settings.language, key, vars);
@@ -679,11 +699,24 @@
     syncSegmented('renderSyncMode', settings.renderSyncMode);
 
     // Show/hide optical & blur controls dynamically based on active Glass Style (Liquid / Blur / Clear)
-    const activeGlassMode = settings.glassStyle || 'liquid';
+    const glassStyleEl = document.getElementById('glassStyle');
+    const liquidBtn = glassStyleEl && glassStyleEl.querySelector('.seg-btn[data-value="liquid"]');
+    const fallbackNotice = document.getElementById('liquidFallbackNotice');
+    if (liquidBtn) liquidBtn.hidden = !liquidSupported;
+    if (fallbackNotice) fallbackNotice.hidden = liquidSupported;
+
+    const effectiveGlassStyle = (!liquidSupported && settings.glassStyle === 'liquid')
+      ? 'blur'
+      : (settings.glassStyle || 'liquid');
+    if (effectiveGlassStyle !== settings.glassStyle) {
+      syncSegmented('glassStyle', effectiveGlassStyle);
+    }
+
+    const activeGlassMode = effectiveGlassStyle;
     for (const el of document.querySelectorAll('[data-glass-req]')) {
       const req = el.dataset.glassReq;
       if (req === 'liquid') {
-        el.hidden = activeGlassMode !== 'liquid';
+        el.hidden = !liquidSupported || activeGlassMode !== 'liquid';
       } else if (req === 'blur') {
         el.hidden = activeGlassMode === 'clear';
       } else if (req === 'clear') {
@@ -1258,8 +1291,12 @@
       s.maxDpr = Number(v);
     });
     bindSegmented('glassStyle', (s, v) => {
-    s.glassStyle = ['liquid', 'blur', 'clear'].includes(v) ? v : 'liquid';
-  });
+      if (!liquidSupported && v === 'liquid') {
+        s.glassStyle = 'blur';
+      } else {
+        s.glassStyle = ['liquid', 'blur', 'clear'].includes(v) ? v : (liquidSupported ? 'liquid' : 'blur');
+      }
+    });
   bindSegmented('renderSyncMode', (s, v) => {
       s.renderSyncMode = v === 'video' ? 'video' : 'screen';
     });
@@ -1297,10 +1334,35 @@
   // Bootstrap
   bindEvents();
   const finishBootstrap = () => {
-    renderUI();
-    checkActiveTabStatus();
-    initPreview();
-    requestUpdateCheck(false);
+    const localGpuOk = probePopupLiquidSupport();
+    const finalize = (storedSup) => {
+      // Nếu GPU phần cứng hiện tại đã hỗ trợ tốt (localGpuOk === true), bỏ qua cờ 'software_gpu'/'no_webgl' cũ từ lần tắt tăng tốc trước!
+      const blockedByVideoUpload = Boolean(
+        storedSup && storedSup.supported === false && storedSup.reason === 'video_upload_blocked'
+      );
+      liquidSupported = localGpuOk && !blockedByVideoUpload;
+      if (localGpuOk && storedSup && storedSup.supported === false && !blockedByVideoUpload) {
+        try {
+          chrome.storage.local.set({
+            [LIQUID_SUPPORT_KEY]: { supported: true, reason: '', updatedAt: Date.now() }
+          });
+        } catch (_err) { /* ignore */ }
+      }
+      if (!liquidSupported && settings.glassStyle === 'liquid') {
+        settings.glassStyle = 'blur';
+      }
+      renderUI();
+      checkActiveTabStatus();
+      initPreview();
+      requestUpdateCheck(false);
+    };
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get([LIQUID_SUPPORT_KEY], (lres) => {
+        finalize(lres ? lres[LIQUID_SUPPORT_KEY] : null);
+      });
+    } else {
+      finalize(null);
+    }
   };
 
   if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
@@ -1310,6 +1372,15 @@
     });
     if (chrome.storage.onChanged) {
       chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName === 'local' && changes[LIQUID_SUPPORT_KEY]) {
+          const val = changes[LIQUID_SUPPORT_KEY].newValue;
+          liquidSupported = probePopupLiquidSupport() && (!val || Boolean(val.supported));
+          if (!liquidSupported && settings.glassStyle === 'liquid') {
+            settings.glassStyle = 'blur';
+          }
+          renderUI();
+          return;
+        }
         if (areaName !== 'sync' || !changes[STORAGE_KEY]) return;
         const incoming = mergeSettings(changes[STORAGE_KEY].newValue);
         settings = incoming;

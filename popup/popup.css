@@ -1067,9 +1067,22 @@ input[type="color"]::-webkit-color-swatch {
 
 .control-row[hidden],
 .perf-col[hidden],
+.seg-btn[hidden],
+.liquid-fallback-note[hidden],
 .update-dl-btn[hidden],
 .update-hint[hidden] {
   display: none;
+}
+
+.liquid-fallback-note {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 196, 86, 0.28);
+  background: rgba(255, 196, 86, 0.08);
+  color: rgba(255, 224, 160, 0.92);
+  font-size: 10.5px;
+  line-height: 1.38;
 }
 
 .update-hint {

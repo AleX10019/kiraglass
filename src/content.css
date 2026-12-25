@@ -1835,3 +1835,62 @@ html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview) .ytp-toolti
 .yt-lg-volboost-panel.is-boosted .yt-lg-volboost-thumb {
   background: #ff2a3c !important;
 }
+
+/* ===== Chế độ "Blur chuẩn" (Native CSS backdrop-filter giống YouTube gốc) =====
+ *  • Tắt hoàn toàn WebGL canvas → tiết kiệm tối đa GPU/CPU
+ *  • Làm mờ xuyên qua CẢ phần nền trang bên ngoài khung video (thumbnail, sidebar, v.v.)
+ *  • Giữ nguyên 100% mọi animation spring, kéo giãn, lăn chuột overscroll & Tilt 3D */
+html.yt-lg-native-blur .html5-video-player.yt-lg-active .yt-lg-canvas,
+html.yt-lg-native-blur .html5-video-player.yt-lg-active .yt-lg-popup-canvas,
+html.yt-lg-native-blur .yt-lg-popup-canvas,
+html.yt-lg-native-blur .yt-lg-context-canvas {
+  display: none !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
+
+/* Phá bỏ mọi Backdrop Root cô lập do mix-blend-mode (plus-lighter) hoặc opacity < 1 gây ra
+ * để CSS backdrop-filter: blur() nhìn xuyên và làm mờ trực tiếp <video> + mọi phần tử phía sau! */
+.html5-video-player.yt-lg-active.yt-lg-native-blur .ytp-chrome-controls,
+.html5-video-player.yt-lg-active.yt-lg-native-blur .ytp-chrome-top,
+.html5-video-player.yt-lg-active.yt-lg-native-blur .yt-lg-center-controls,
+.html5-video-player.yt-lg-active.yt-lg-native-blur .yt-lg-center-btn,
+.html5-video-player.yt-lg-active.yt-lg-native-blur .ytp-caption-window-container {
+  mix-blend-mode: normal !important;
+  opacity: 1 !important;
+  isolation: auto !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-native-blur [data-yt-lg-pill="1"],
+.html5-video-player.yt-lg-active.yt-lg-native-blur .yt-lg-center-btn,
+.html5-video-player.yt-lg-active.yt-lg-native-blur .yt-lg-volboost-panel,
+.html5-video-player.yt-lg-active.yt-lg-native-blur .ytdm-toast,
+.html5-video-player.yt-lg-active.yt-lg-native-blur .ytp-caption-window-container .captions-text {
+  background: rgba(20, 20, 24, 0.52) !important;
+  -webkit-backdrop-filter: blur(var(--yt-lg-blur-px, 16px)) saturate(140%) !important;
+  backdrop-filter: blur(var(--yt-lg-blur-px, 16px)) saturate(140%) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 6px 20px rgba(0, 0, 0, 0.28) !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-native-blur [data-yt-lg-pill="1"],
+.html5-video-player.yt-lg-active.yt-lg-native-blur .yt-lg-center-btn,
+.html5-video-player.yt-lg-active.yt-lg-native-blur .yt-lg-volboost-panel,
+.html5-video-player.yt-lg-active.yt-lg-native-blur .ytdm-toast {
+  border-radius: 999px !important;
+}
+
+.html5-video-player.yt-lg-active.yt-lg-native-blur .ytp-caption-window-container .captions-text {
+  border-radius: 14px !important;
+  padding: 5px 14px !important;
+}
+
+html.yt-lg-native-blur.yt-lg-popup-glass .ytp-popup.ytp-settings-menu,
+html.yt-lg-native-blur.yt-lg-popup-glass .ytp-popup.ytp-contextmenu,
+html.yt-lg-native-blur.yt-lg-popup-glass .ytp-contextmenu,
+.html5-video-player.yt-lg-active.yt-lg-native-blur .ytp-popup.ytp-contextmenu.ytdm-replies-panel,
+.html5-video-player.yt-lg-active.yt-lg-native-blur .ytp-popup.ytp-contextmenu.ytdm-ctx-menu {
+  background: rgba(22, 22, 26, 0.56) !important;
+  -webkit-backdrop-filter: blur(var(--yt-lg-blur-px, 16px)) saturate(145%) !important;
+  backdrop-filter: blur(var(--yt-lg-blur-px, 16px)) saturate(145%) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 10px 30px rgba(0, 0, 0, 0.42) !important;
+}
