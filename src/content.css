@@ -26,6 +26,17 @@
   transition: opacity 0.25s cubic-bezier(0.4, 0, 1, 1);
 }
 
+/* Tắt hoàn toàn WebGL canvas layer (ghi đè display: block !important) ngay khi Deep Sleep hoặc không còn pill nào trên canvas chính
+   → Chromium gỡ WebGL compositor layer và khôi phục Hardware Video Overlay (MPO) để GPU nghỉ ngơi tối đa! */
+.html5-video-player.yt-lg-active.yt-lg-sleeping .yt-lg-canvas,
+.html5-video-player.yt-lg-active.yt-lg-canvas-idle .yt-lg-canvas {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  will-change: auto !important;
+  transition: none !important;
+}
+
 /* Keep bottom bar & Liquid Glass canvas pinned visible while Pin mode, Danmaku typing, Volume Boost, or Subtitles are active */
 .html5-video-player.yt-lg-active.yt-lg-pinned:not(.yt-lg-fine-scrubbing) .ytp-chrome-bottom,
 .html5-video-player.yt-lg-active.yt-lg-pinned.ytp-autohide:not(.yt-lg-fine-scrubbing) .ytp-chrome-bottom,
@@ -579,15 +590,17 @@
   position: absolute !important;
   pointer-events: none !important;
   z-index: 61 !important;
-  display: block !important;
+  display: none !important;
   user-select: none !important;
   opacity: 0;
   transition: opacity 0.05s ease-out;
-  will-change: transform, opacity;
+  will-change: auto;
 }
 
 .html5-video-player.yt-lg-active .yt-lg-popup-canvas.yt-lg-visible {
+  display: block !important;
   opacity: 1;
+  will-change: transform, opacity;
 }
 
 .yt-lg-morph-open-active,
@@ -611,15 +624,17 @@ html.yt-lg-popup-glass .ytp-contextmenu.yt-lg-morph-open-active,
   position: fixed !important;
   pointer-events: none !important;
   z-index: 2019;
-  display: block !important;
+  display: none !important;
   user-select: none !important;
   opacity: 0;
   transition: opacity 0.1s cubic-bezier(0, 0, 0.2, 1);
-  will-change: transform, opacity;
+  will-change: auto;
 }
 
 .yt-lg-context-canvas.yt-lg-visible {
+  display: block !important;
   opacity: 1;
+  will-change: transform, opacity;
 }
 
 html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu,
@@ -1910,6 +1925,19 @@ html.yt-lg-native-blur.yt-lg-popup-glass .ytp-contextmenu,
   -webkit-backdrop-filter: blur(var(--yt-lg-blur-px, 16px)) saturate(145%) !important;
   backdrop-filter: blur(var(--yt-lg-blur-px, 16px)) saturate(145%) !important;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 10px 30px rgba(0, 0, 0, 0.42) !important;
+}
+
+/* Tắt lập tức CSS Standard Blur (backdrop-filter), bóng đổ & compositor hints trên các nút thanh điều khiển
+   ngay khi zoom-ẩn hoàn tất (yt-lg-controls-sleeping) để GPU giải phóng toàn bộ render pass blur!
+   Phụ đề (.captions-text), popup đang mở & volume boost không bị ảnh hưởng. */
+.html5-video-player.yt-lg-active.yt-lg-controls-sleeping .ytp-chrome-bottom [data-yt-lg-pill="1"],
+.html5-video-player.yt-lg-active.yt-lg-controls-sleeping .ytp-chrome-top [data-yt-lg-pill="1"],
+.html5-video-player.yt-lg-active.yt-lg-controls-sleeping .yt-lg-center-btn,
+.html5-video-player.yt-lg-active.yt-lg-controls-sleeping .ytp-tooltip.ytp-preview {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  will-change: auto !important;
 }
 
 /* Sóng phát sáng khi bật Chỉnh sửa bố cục & sóng fill đỏ nhẹ khi khóa cố định bố cục */

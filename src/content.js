@@ -852,6 +852,7 @@
         }
         if (!effectiveHide && prevHidden) {
           // Rising edge: wake immediately at Frame-0; if mid-exit, smoothly reverse springs in-place!
+          this.playerEl.classList.remove('yt-lg-controls-sleeping');
           this.wakeFromSleep();
           this.markDirty(16);
           if (this.controlsExit) {
@@ -865,6 +866,7 @@
         }
         if (effectiveHide && !prevHidden && !this.controlsExit && !this.isMiniplayerActive()) {
           // Falling edge: begin continuous non-linear spring fly-out from current live positions & velocities!
+          this.playerEl.classList.remove('yt-lg-controls-sleeping');
           this.wakeFromSleep();
           this.markDirty(16);
           this.beginControlsExit();
@@ -873,7 +875,7 @@
           return;
         }
         // Stay in zero-overhead Deep Sleep on unrelated player class mutations while hidden!
-        if (this.isSleeping && effectiveHide) {
+        if (this.isSleeping && (effectiveHide || document.hidden)) {
           return;
         }
         this.markDirty(16);
@@ -2650,7 +2652,7 @@
         this.removeDockIndicator();
         this.removeLayoutEditMenuItem();
         this.restoreNativeLayout(false);
-        this.playerEl.classList.remove('yt-lg-active', 'yt-lg-glass-clear', 'yt-lg-popup-glass', 'yt-lg-caption-glass', 'yt-lg-pinned', 'yt-lg-layout-edit', 'yt-lg-is-reordering', 'yt-lg-center-dragging', 'yt-lg-split-right', 'yt-lg-miniplayer', 'yt-lg-center-mode', 'yt-lg-center-hidden', 'yt-lg-has-captions', 'yt-lg-controls-exiting', 'yt-lg-controls-entering', 'yt-lg-fine-scrubbing', 'yt-lg-volboost-open');
+        this.playerEl.classList.remove('yt-lg-active', 'yt-lg-glass-clear', 'yt-lg-popup-glass', 'yt-lg-caption-glass', 'yt-lg-pinned', 'yt-lg-layout-edit', 'yt-lg-is-reordering', 'yt-lg-center-dragging', 'yt-lg-split-right', 'yt-lg-miniplayer', 'yt-lg-center-mode', 'yt-lg-center-hidden', 'yt-lg-has-captions', 'yt-lg-controls-exiting', 'yt-lg-controls-entering', 'yt-lg-fine-scrubbing', 'yt-lg-volboost-open', 'yt-lg-sleeping', 'yt-lg-controls-sleeping', 'yt-lg-canvas-idle');
         this.isTimelineScrubbing = false;
         this.wasFineScrubbing = false;
         this.destroyVolumeBoost(true);
@@ -4709,6 +4711,9 @@
           this.popupCanvas.style.transform = '';
           this.popupCanvas.style.opacity = '';
         }
+        if (this.popupRenderer && typeof this.popupRenderer.releaseVideoResources === 'function') {
+          this.popupRenderer.releaseVideoResources();
+        }
         this.lastPopupGeometrySig = '';
         this.wasSettingsOpen = false;
         this.subPanelActive = false;
@@ -4984,6 +4989,9 @@
         if (this.contextCanvas) {
           this.contextCanvas.classList.remove('yt-lg-visible', 'yt-lg-morphing');
           this.contextCanvas.style.transform = '';
+        }
+        if (this.contextRenderer && typeof this.contextRenderer.releaseVideoResources === 'function') {
+          this.contextRenderer.releaseVideoResources();
         }
         this.lastContextGeometrySig = '';
         this.wasContextOpen = false;
@@ -7749,7 +7757,7 @@
       this.controlsExit = null;
       this.wasControlsHidden = false;
       this.controlsDirPending = 'in';
-      this.playerEl.classList.remove('yt-lg-controls-exiting');
+      this.playerEl.classList.remove('yt-lg-controls-exiting', 'yt-lg-controls-sleeping');
       if (this.controlsVis < 0.995) {
         this.playerEl.classList.add('yt-lg-controls-entering');
         this.playerEl.style.setProperty('--yt-lg-exit-opacity', this.controlsVis.toFixed(3));
@@ -7806,6 +7814,7 @@
       this.controlsDirPending = null;
       this.controlsVis = 0;
       this.playerEl.classList.remove('yt-lg-controls-exiting', 'yt-lg-controls-entering');
+      this.playerEl.classList.add('yt-lg-controls-sleeping');
       this.playerEl.style.removeProperty('--yt-lg-exit-opacity');
       this.wasControlsHidden = true;
       for (const el of Array.from(this.exitTransformedEls)) {
@@ -7816,6 +7825,9 @@
       this.pillSprings.clear();
       if (this.renderer && !this.playerEl.classList.contains('yt-lg-has-captions')) {
         this.renderer.clear();
+        if (typeof this.renderer.releaseVideoResources === 'function') {
+          this.renderer.releaseVideoResources();
+        }
         this.lastGeometrySig = '';
       }
       // Immediately enter zero-CPU / zero-GPU Deep Sleep once controls finish hiding (if no popups or liquid subtitles)!
@@ -7938,19 +7950,29 @@
         this.renderer.clear();
         this.lastGeometrySig = '';
       }
-      // Hide WebGL canvas completely so Chrome removes the compositor layer & restores hardware video overlay!
-      if (this.canvas && this.canvas.style.display !== 'none') {
-        this.canvas.style.display = 'none';
+      // Release all WebGL video textures & blur FBOs immediately so GPU VRAM & shader load drop to zero!
+      if (this.renderer && typeof this.renderer.releaseVideoResources === 'function') {
+        this.renderer.releaseVideoResources();
       }
-      if (this.popupCanvas) this.popupCanvas.classList.remove('yt-lg-visible');
-      if (this.contextCanvas) this.contextCanvas.classList.remove('yt-lg-visible');
+      if (this.popupRenderer && typeof this.popupRenderer.releaseVideoResources === 'function') {
+        this.popupRenderer.releaseVideoResources();
+      }
+      if (this.contextRenderer && typeof this.contextRenderer.releaseVideoResources === 'function') {
+        this.contextRenderer.releaseVideoResources();
+      }
+      // Hide WebGL canvas completely via CSS class (.yt-lg-sleeping overrides display: block !important)
+      // and disable CSS Standard Blur on hidden controls so Chrome restores hardware video overlay (MPO)!
+      this.playerEl.classList.add('yt-lg-sleeping', 'yt-lg-controls-sleeping');
+      if (this.popupCanvas) this.popupCanvas.classList.remove('yt-lg-visible', 'yt-lg-morphing');
+      if (this.contextCanvas) this.contextCanvas.classList.remove('yt-lg-visible', 'yt-lg-morphing');
     }
 
     wakeFromSleep() {
       if (!this.isSleeping || this.disposed || !currentSettings.enabled) return;
       this.isSleeping = false;
-      if (this.canvas && this.canvas.style.display !== 'block') {
-        this.canvas.style.display = 'block';
+      this.playerEl.classList.remove('yt-lg-sleeping', 'yt-lg-canvas-idle');
+      if (this.canvas && this.canvas.style.display === 'none') {
+        this.canvas.style.display = '';
       }
       this.videoFrameId += 1;
       this.startVideoFrameLoop();
@@ -8966,6 +8988,8 @@
       if (controlsHidden && !isFineScrubbing) {
         this.wasControlsHidden = true;
       }
+      // Sync CSS blur sleep state immediately for hidden controls (even when captions or popups keep the loop awake!)
+      this.playerEl.classList.toggle('yt-lg-controls-sleeping', Boolean(controlsHidden && !exitActive && !isFineScrubbing));
 
       if (controlsHidden && !hasOpenPopup && !hasCaptions && !hasDanmakuActions && !hasVolBoost) {
         if (isFineScrubbing) {
@@ -9556,9 +9580,18 @@
         }
       }
       if (allPills.length === 0) {
-        this.renderer.clear();
-        this.lastGeometrySig = '';
+        if (this.lastGeometrySig && this.renderer) {
+          this.renderer.clear();
+          this.lastGeometrySig = '';
+        }
+        if (this.renderer && typeof this.renderer.releaseVideoResources === 'function') {
+          this.renderer.releaseVideoResources();
+        }
+        this.playerEl.classList.add('yt-lg-canvas-idle');
       } else {
+        if (this.playerEl.classList.contains('yt-lg-canvas-idle')) {
+          this.playerEl.classList.remove('yt-lg-canvas-idle');
+        }
         // Read ground-truth CSS-locked canvas rect directly (reused from snapshot on zero-layout-thrash fast path!)
         const canvasRect = canReuseLayout ? prevSnap.canvasRect : this.canvas.getBoundingClientRect();
         if (!canReuseLayout && !hasOpenPopup && !this.detachedDrag && !this.lastVolMorphActive) {
@@ -9805,7 +9838,7 @@
       if (this.releaseAllHeldKeys) {
         window.removeEventListener('blur', this.releaseAllHeldKeys);
       }
-      this.playerEl.classList.remove('yt-lg-active', 'yt-lg-popup-glass', 'yt-lg-caption-glass', 'yt-lg-pinned', 'yt-lg-layout-edit', 'yt-lg-is-reordering', 'yt-lg-center-dragging', 'yt-lg-split-right', 'yt-lg-miniplayer', 'yt-lg-center-mode', 'yt-lg-center-hidden', 'yt-lg-has-captions', 'yt-lg-controls-exiting', 'yt-lg-controls-entering');
+      this.playerEl.classList.remove('yt-lg-active', 'yt-lg-popup-glass', 'yt-lg-caption-glass', 'yt-lg-pinned', 'yt-lg-layout-edit', 'yt-lg-is-reordering', 'yt-lg-center-dragging', 'yt-lg-split-right', 'yt-lg-miniplayer', 'yt-lg-center-mode', 'yt-lg-center-hidden', 'yt-lg-has-captions', 'yt-lg-controls-exiting', 'yt-lg-controls-entering', 'yt-lg-sleeping', 'yt-lg-controls-sleeping', 'yt-lg-canvas-idle');
       this.playerEl.style.removeProperty('--yt-lg-ui-opacity');
       this.playerEl.style.removeProperty('--yt-lg-ui-blend');
       this.playerEl.style.removeProperty('--yt-lg-sub-scale');

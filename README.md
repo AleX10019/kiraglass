@@ -18,6 +18,7 @@ Chrome / Chromium extension (Manifest V3) that brings an **iOS 27-inspired real-
 - **Full Keyboard Shortcut Feedback:** Holding **`Space` / `K` / `C` / `T` / `F`** physically squeezes & lights up the matching button with elastic rebound on release; **`M`** glows the Volume pill with its 3-bounce shake; **`←/→` / `J/L`** and center **`-10s` / `+10s`** stretch & light up the Time pill directionally while pulsing the center seek buttons.
 - **Boundary-Overflow, 360° Diagonal Circle Stretch & Collision Choker:** Pills only stretch once dragged past their edges; circular buttons stretch diagonally along any pull angle; dragging a control-bar button into a neighbor fuses them via a **Liquid Choker** metaball bridge (while staying crisp and separate at rest).
 - **Layout Edit Waves & Snappier Hover Entry:** Enabling Layout Edit sweeps a bright light wave across all buttons; locking it sweeps a soft red wave with a gentle 3-bounce lock shake. Hover-enter stagger is nearly 2× snappier and stays staggered even on rapid re-hover.
+- **Instant GPU/CPU Deep Sleep When Controls Hide:** Immediately disables WebGL canvas compositor layers, frees video VRAM/FBO textures, and strips CSS `backdrop-filter` blur on hidden control-bar capsules the moment the exit zoom finishes — restoring hardware video overlay (MPO) while keeping subtitles and open popups untouched.
 - **Refined Default Profile:** Updated out-of-the-box defaults (`blurRadiusPx: 3`, `tintOpacity: 0.52`, `rightControlsMode: 'split'`, `tilt3d: false`, `hapticSounds: true`).
 
 ---
@@ -66,4 +67,4 @@ When a new version is available, the extension icon shows a **`NEW`** badge:
 
 ## License
 
-[MIT](LICENSE) © 2026 AleX10019
+[GPL-3.0](LICENSE) © 2026 AleX10019
