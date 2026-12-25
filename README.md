@@ -17,7 +17,7 @@ Chrome / Chromium extension (Manifest V3) that brings an **iOS 27-inspired real-
 - **True Native CSS Standard Blur (`Blur chuẩn`):** Rebuilt Standard Blur mode to use native CSS `backdrop-filter: blur(...)` — blurs seamlessly even outside the `<video>` frame (thumbnails, sidebar), disables all WebGL video uploads & cursor Fresnel tracking for ultra-low GPU/CPU usage, and cleanly hides YouTube's dark Settings backdrop behind the glass card.
 - **Automatic Liquid Glass → Blur Fallback:** Automatically detects missing WebGL, software GPUs (`SwiftShader`, `llvmpipe`, `Microsoft Basic Render Driver`), or blocked `<video>` texture reads — hiding Liquid Glass controls in the popup and switching smoothly to **Standard Blur**. Automatically restores **Liquid Glass** as soon as hardware acceleration is re-enabled.
 - **iOS 27 Staggered Blur-Slide Right-Click Menu:** YouTube's native video right-click menu items now cascade smoothly downward with fast blur fade-in (`blur(6px) → 0px`).
-- **Deep Synergy with [KiraDan v2.1](https://github.com/AleX10019/youtube-danmaku):**
+- **Deep Synergy with [KiraDan v2.1](https://github.com/AleX10019/kiradan):**
   - Directional spring push-bounce + 3D yaw lean when sliding into/out of KiraDan's **Translate ›** 5-language submenu.
   - Vertical elastic expand/contract bounce when translated comment text resizes the context menu.
   - Real **KiraGlass** pills (Liquid Glass / Blur / Clear) + elastic drag-stretch on KiraDan's pinned **`∨ N replies`** and **Reply** buttons — gently pulling the comment's avatar, name, time, Like, and text along with your drag!
