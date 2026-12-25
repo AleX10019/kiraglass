@@ -328,6 +328,24 @@
 
         <div class="control-row">
           <div class="control-head">
+            <label for="hapticSounds" data-i18n="lblHapticSounds">Âm thanh phản hồi kính (Haptic)</label>
+            <label class="switch switch-sm">
+              <input type="checkbox" id="hapticSounds" />
+              <span class="switch-track"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="control-row" id="hapticVolumeRow">
+          <div class="control-head">
+            <label for="hapticVolume" data-i18n="lblHapticVolume">Âm lượng phản hồi</label>
+            <span class="val" id="val_hapticVolume">45%</span>
+          </div>
+          <input type="range" id="hapticVolume" min="0.05" max="1" step="0.05" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-head">
             <label for="layoutEdit" data-i18n="lblLayoutEdit">Sắp xếp bố cục thanh điều khiển</label>
             <div class="layout-edit-actions">
               <button type="button" class="layout-reset-btn" id="resetLayoutBtn" data-i18n="btnResetLayout" hidden>Đặt lại</button>

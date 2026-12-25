@@ -78,6 +78,7 @@
 
   const SLIDERS = [
     { key: 'clearDarkness', fmt: (v) => `${Math.round(v * 100)}%` },
+    { key: 'hapticVolume', fmt: (v) => `${Math.round(v * 100)}%` },
     { key: 'blurRadiusPx', fmt: (v) => `${Math.round(v)} px` },
     { key: 'edgeMapStart', fmt: (v) => v.toFixed(2) },
     { key: 'refractionStrength', fmt: (v) => v.toFixed(2) },
@@ -664,6 +665,11 @@
     const tilt3dToggle = document.getElementById('tilt3d');
     if (tilt3dToggle) tilt3dToggle.checked = Boolean(settings.tilt3d);
 
+    const hapticToggle = document.getElementById('hapticSounds');
+    if (hapticToggle) hapticToggle.checked = Boolean(settings.hapticSounds);
+    const hapticVolRow = document.getElementById('hapticVolumeRow');
+    if (hapticVolRow) hapticVolRow.hidden = !settings.hapticSounds;
+
     const layoutEditToggle = document.getElementById('layoutEdit');
     if (layoutEditToggle) layoutEditToggle.checked = Boolean(settings.layoutEdit);
     const resetLayoutBtn = document.getElementById('resetLayoutBtn');
@@ -1229,6 +1235,15 @@
       tilt3dToggle.addEventListener('change', () => {
         commitSettings((s) => {
           s.tilt3d = tilt3dToggle.checked;
+        });
+      });
+    }
+
+    const hapticToggle = document.getElementById('hapticSounds');
+    if (hapticToggle) {
+      hapticToggle.addEventListener('change', () => {
+        commitSettings((s) => {
+          s.hapticSounds = hapticToggle.checked;
         });
       });
     }

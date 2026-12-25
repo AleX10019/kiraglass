@@ -54,6 +54,165 @@
   const controllers = new Map(); // playerEl -> PlayerGlassController
   const VIDEO_AUDIO_BOOST = new WeakMap(); // HTMLVideoElement -> { ctx, source, gain }
 
+  // Web Audio Micro-Haptic Glass Sound Pack (siêu nhẹ, 0 file ngoài, tắt hoàn toàn khi hapticSounds = false)
+  let hapticAudioCtx = null;
+  const lastHapticByKind = Object.create(null);
+
+  function playGlassHaptic(kind = 'tap', dir = 1) {
+    if (!currentSettings.enabled || !currentSettings.hapticSounds) return;
+    const vol = Math.max(0, Math.min(1, Number(currentSettings.hapticVolume ?? 0.65)));
+    if (vol <= 0.005) return;
+    const nowMs = performance.now();
+    const minGap =
+      kind === 'overscroll' ? 140 :
+      kind === 'slide' ? 220 :
+      (kind === 'controls-in' || kind === 'controls-out') ? 260 :
+      kind === 'seek' ? 55 : 26;
+    if (nowMs - (lastHapticByKind[kind] || 0) < minGap) return;
+    lastHapticByKind[kind] = nowMs;
+
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!hapticAudioCtx || hapticAudioCtx.state === 'closed') {
+        hapticAudioCtx = new AC();
+      }
+      if (hapticAudioCtx.state === 'suspended') {
+        hapticAudioCtx.resume().catch(() => {});
+      }
+      const ctx = hapticAudioCtx;
+      const t0 = ctx.currentTime + 0.002;
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(vol * 1.15, t0);
+      master.connect(ctx.destination);
+
+      const tone = (type, fStart, fEnd, dur, peak, delay = 0) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(fStart, t0 + delay);
+        if (fEnd !== fStart) {
+          osc.frequency.exponentialRampToValueAtTime(Math.max(40, fEnd), t0 + delay + dur);
+        }
+        g.gain.setValueAtTime(0.0001, t0 + delay);
+        g.gain.linearRampToValueAtTime(peak, t0 + delay + Math.min(0.006, dur * 0.25));
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + delay + dur);
+        osc.connect(g);
+        g.connect(master);
+        osc.start(t0 + delay);
+        osc.stop(t0 + delay + dur + 0.008);
+      };
+
+      if (kind === 'open') {
+        // Giọt kính bung mở mềm mại
+        tone('sine', 330, 610, 0.085, 0.62, 0);
+        tone('triangle', 980, 1320, 0.055, 0.22, 0.012);
+      } else if (kind === 'close') {
+        // Hút thu giọt nước gọn
+        tone('sine', 540, 250, 0.068, 0.58, 0);
+        tone('triangle', 820, 420, 0.045, 0.16, 0.006);
+      } else if (kind === 'toggle') {
+        // Công tắc bật (dir >= 0) / tắt (dir < 0)
+        if (dir >= 0) {
+          tone('sine', 620, 1140, 0.046, 0.55, 0);
+          tone('sine', 1480, 1680, 0.028, 0.18, 0.008);
+        } else {
+          tone('sine', 860, 480, 0.044, 0.52, 0);
+        }
+      } else if (kind === 'slide') {
+        // Trượt chuyển hướng trong Hộp Cài đặt (Độ phân giải / Tốc độ / Phụ đề) & Tuỳ chọn bình luận > Dịch:
+        // kết hợp tiếng gió lướt mềm qua bộ lọc bandpass (air whoosh) + âm trượt pha lê phân biệt rõ tiến/lùi!
+        const dur = dir >= 0 ? 0.095 : 0.09;
+        const nLen = Math.max(1, Math.floor(ctx.sampleRate * dur));
+        const nBuf = ctx.createBuffer(1, nLen, ctx.sampleRate);
+        const ch = nBuf.getChannelData(0);
+        for (let i = 0; i < nLen; i++) {
+          ch[i] = (Math.random() * 2 - 1) * Math.sin((i / nLen) * Math.PI);
+        }
+        const nSrc = ctx.createBufferSource();
+        nSrc.buffer = nBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.Q.setValueAtTime(2.6, t0);
+        const ng = ctx.createGain();
+        if (dir >= 0) {
+          bp.frequency.setValueAtTime(1050, t0);
+          bp.frequency.exponentialRampToValueAtTime(2900, t0 + dur);
+          ng.gain.setValueAtTime(0.0001, t0);
+          ng.gain.linearRampToValueAtTime(0.32, t0 + 0.024);
+          ng.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+          tone('sine', 580, 990, 0.068, 0.44, 0.004);
+          tone('triangle', 1360, 1780, 0.048, 0.16, 0.016);
+        } else {
+          bp.frequency.setValueAtTime(2500, t0);
+          bp.frequency.exponentialRampToValueAtTime(920, t0 + dur);
+          ng.gain.setValueAtTime(0.0001, t0);
+          ng.gain.linearRampToValueAtTime(0.28, t0 + 0.02);
+          ng.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+          tone('sine', 860, 500, 0.066, 0.42, 0.004);
+          tone('triangle', 1320, 960, 0.045, 0.14, 0.014);
+        }
+        nSrc.connect(bp);
+        bp.connect(ng);
+        ng.connect(master);
+        nSrc.start(t0);
+        nSrc.stop(t0 + dur + 0.01);
+      } else if (kind === 'snap') {
+        // Bật nẩy đàn hồi giọt kính khi thả tay sau khi kéo giãn vượt biên
+        tone('sine', 270, 560, 0.062, 0.54, 0);
+        tone('sine', 560, 440, 0.045, 0.24, 0.048);
+        tone('triangle', 1240, 1520, 0.032, 0.15, 0.01);
+      } else if (kind === 'seek') {
+        // Tua tiến (dir > 0) / tua lùi (dir < 0) bằng phím mũi tên, J/L hoặc nút -10s/+10s
+        if (dir >= 0) {
+          tone('sine', 540, 860, 0.036, 0.44, 0);
+          tone('sine', 840, 1180, 0.038, 0.32, 0.028);
+        } else {
+          tone('sine', 860, 540, 0.036, 0.44, 0);
+          tone('sine', 580, 380, 0.038, 0.32, 0.028);
+        }
+      } else if (kind === 'play-release') {
+        // Thả phím Space / K để nút Play/Pause bật nẩy ra
+        tone('sine', 520, 790, 0.032, 0.36, 0);
+      } else if (kind === 'overscroll') {
+        // Lăn chuột kịch đầu/đáy kéo giãn cao su trong Hộp Cài đặt / Chuột phải / Phản hồi
+        if (dir >= 0) {
+          tone('sine', 195, 132, 0.048, 0.38, 0);
+        } else {
+          tone('sine', 210, 275, 0.046, 0.34, 0);
+        }
+      } else if (kind === 'layout-on') {
+        // Bật Chỉnh sửa bố cục — hợp âm thủy tinh lan tỏa đi lên (D5 → A5 → D6)
+        tone('sine', 587, 620, 0.065, 0.42, 0);
+        tone('sine', 880, 920, 0.072, 0.38, 0.048);
+        tone('triangle', 1175, 1245, 0.095, 0.28, 0.098);
+      } else if (kind === 'layout-off') {
+        // Khóa cố định bố cục — tiếng chốt khóa cơ học 2 nhịp khớp cú lắc đỏ 3 lần
+        tone('sine', 420, 220, 0.046, 0.50, 0);
+        tone('sine', 240, 130, 0.056, 0.44, 0.054);
+        tone('triangle', 640, 390, 0.035, 0.16, 0.052);
+      } else if (kind === 'detach') {
+        // Tách rời nút ra khỏi thanh điều khiển trong chế độ Sắp xếp bố cục
+        tone('sine', 310, 760, 0.068, 0.56, 0);
+        tone('triangle', 1180, 1560, 0.042, 0.20, 0.014);
+      } else if (kind === 'dock') {
+        // Gắn nam châm nút vừa kéo vào vị trí mới
+        tone('sine', 540, 320, 0.048, 0.52, 0);
+        tone('sine', 960, 1280, 0.055, 0.28, 0.022);
+      } else if (kind === 'controls-in') {
+        // Rê chuột vào video — làn hơi kính nhẹ nhàng khi thanh điều khiển zoom vào
+        tone('sine', 420, 660, 0.062, 0.20, 0);
+        tone('triangle', 980, 1180, 0.042, 0.08, 0.018);
+      } else if (kind === 'controls-out') {
+        // Rê chuột ra khỏi video — hơi thở hạ tông nhẹ khi thanh điều khiển thu ẩn
+        tone('sine', 510, 310, 0.058, 0.15, 0);
+      } else {
+        // 'tap': chạm nhẹ tinh tế lên viên nhộng kính
+        tone('sine', 880, 620, 0.032, 0.42, 0);
+      }
+    } catch (_err) { /* ignore */ }
+  }
+
   function setVideoAudioBoostGain(video, gainVal) {
     if (!video) return;
     const clamped = Math.max(1.0, Math.min(2.0, Number(gainVal) || 1.0));
@@ -89,6 +248,10 @@
   let volMaxSfxAudio = null;
   let volMinBounceAudio = null;
   let volMaxBounceAudio = null;
+  let popupOpenSfxAudio = null;
+  let popupOpenSfxBuf = null;
+  let popupOpenSfxLoading = false;
+  let popupOpenSfxLim = null;
 
   function ensureSfxAudio(relPath, cacheSetter, cacheGetter) {
     const cached = cacheGetter();
@@ -129,6 +292,72 @@
 
   function playVolumeMaxBounceSfx() {
     playSfxAudio(ensureSfxAudio('assets/sfx/volume-max-bounce.wav', (v) => { volMaxBounceAudio = v; }, () => volMaxBounceAudio));
+  }
+
+  function ensurePopupOpenSfxBuffer(ctx) {
+    if (popupOpenSfxBuf || popupOpenSfxLoading || !ctx) return;
+    if (typeof chrome === 'undefined' || !chrome.runtime || typeof chrome.runtime.getURL !== 'function') return;
+    popupOpenSfxLoading = true;
+    fetch(chrome.runtime.getURL('assets/sfx/popup-open.wav'))
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .then((ab) => (ab ? ctx.decodeAudioData(ab) : null))
+      .then((decoded) => {
+        if (decoded) popupOpenSfxBuf = decoded;
+      })
+      .catch(() => {})
+      .finally(() => {
+        popupOpenSfxLoading = false;
+      });
+  }
+
+  function playPopupOpenSfx() {
+    if (!currentSettings.enabled || !currentSettings.hapticSounds) return;
+    const vol = Math.max(0, Math.min(1, Number(currentSettings.hapticVolume ?? 0.65)));
+    if (vol <= 0.005) return;
+    const nowMs = performance.now();
+    if (nowMs - (lastHapticByKind['popup-open'] || 0) < 28) return;
+    lastHapticByKind['popup-open'] = nowMs;
+
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        if (!hapticAudioCtx || hapticAudioCtx.state === 'closed') {
+          hapticAudioCtx = new AC();
+          popupOpenSfxBuf = null;
+          popupOpenSfxLim = null;
+        }
+        if (hapticAudioCtx.state === 'suspended') {
+          hapticAudioCtx.resume().catch(() => {});
+        }
+        const ctx = hapticAudioCtx;
+        if (!popupOpenSfxBuf) {
+          ensurePopupOpenSfxBuffer(ctx);
+          playSfxAudio(ensureSfxAudio('assets/sfx/popup-open.wav', (v) => { popupOpenSfxAudio = v; }, () => popupOpenSfxAudio));
+          return;
+        }
+        if (!popupOpenSfxLim) {
+          const lim = ctx.createDynamicsCompressor();
+          lim.threshold.value = -2.5;
+          lim.knee.value = 6;
+          lim.ratio.value = 8;
+          lim.attack.value = 0.002;
+          lim.release.value = 0.08;
+          lim.connect(ctx.destination);
+          popupOpenSfxLim = lim;
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = popupOpenSfxBuf;
+        const gain = ctx.createGain();
+        // Khuếch đại rõ ràng (~2.1x ở mức 65%, tối đa ~2.7x ở 100%) qua bộ limiter chống méo tiếng
+        const boostGain = 0.65 + vol * 2.15;
+        gain.gain.setValueAtTime(boostGain, ctx.currentTime);
+        src.connect(gain);
+        gain.connect(popupOpenSfxLim);
+        src.start(ctx.currentTime);
+        return;
+      }
+    } catch (_err) { /* ignore */ }
+    playSfxAudio(ensureSfxAudio('assets/sfx/popup-open.wav', (v) => { popupOpenSfxAudio = v; }, () => popupOpenSfxAudio));
   }
 
   function persistSettingsPatch(patch) {
@@ -440,6 +669,11 @@
       this.popupAnims = new Map(); // el -> { anim, effect } (zero-lag Web Animation bypasses YT CSS transform transition)
       this.wasSettingsOpen = false;
       this.wasContextOpen = false;
+      this.lastContextEl = null;
+      this.lastContextClick = null;
+      this.lastContextMorphClickTs = 0;
+      this.pendingRepliesOriginRect = null;
+      this.contextLiquidMorph = null;
       this.wasControlsHidden = this.playerEl.classList.contains('ytp-autohide');
       this.lastAutohide = this.wasControlsHidden;
       this.lastLayoutModeSig = '';
@@ -848,6 +1082,28 @@
           typeof target.closest === 'function' &&
           target.closest('.ytp-volume-panel, .ytp-volume-slider, .ytp-menuitem-range, [role="slider"], .yt-lg-sub-size-box')
         );
+        if (!isSlider) {
+          const inDanmakuCtx = Boolean(pillEl && pillEl.classList && pillEl.classList.contains('ytdm-ctx-menu'));
+          const backBtn = target && typeof target.closest === 'function'
+            ? target.closest('.ytp-panel-back-button, .ytp-panel-header, .ytdm-ctx-back')
+            : null;
+          const menuItem = target && typeof target.closest === 'function' ? target.closest('.ytp-menuitem') : null;
+          if (backBtn) {
+            // KiraDan tự bắn sự kiện yt-danmaku-ctx-slide khi bấm quay lại Dịch → tránh phát trùng 2 lần!
+            if (!inDanmakuCtx) playGlassHaptic('slide', -1);
+          } else if (menuItem) {
+            const ariaChk = menuItem.getAttribute('aria-checked');
+            if (ariaChk === 'true' || ariaChk === 'false') {
+              playGlassHaptic('toggle', ariaChk === 'true' ? -1 : 1);
+            } else if (menuItem.getAttribute('aria-haspopup') === 'true' || menuItem.classList.contains('ytdm-ctx-back')) {
+              if (!inDanmakuCtx) playGlassHaptic('slide', menuItem.classList.contains('ytdm-ctx-back') ? -1 : 1);
+            } else {
+              playGlassHaptic('tap', 1);
+            }
+          } else if (!pillEl.classList.contains('ytp-popup') && !pillEl.classList.contains('ytp-contextmenu')) {
+            playGlassHaptic('tap', 1);
+          }
+        }
         const sp = this.getOrCreateSpring(pillEl);
         sp.pressed = true;
         sp.popIn = false;
@@ -858,6 +1114,13 @@
         sp.layoutDraggable = !isSlider && Boolean(currentSettings.layoutEdit) && this.isLayoutDraggablePill(pillEl);
         sp.startX = e.clientX;
         sp.startY = e.clientY;
+        const pillRestR = pillEl.getBoundingClientRect();
+        sp.restRect = {
+          left: pillRestR.left - (sp.tx || 0),
+          right: pillRestR.right - (sp.tx || 0),
+          top: pillRestR.top - (sp.ty || 0),
+          bottom: pillRestR.bottom - (sp.ty || 0)
+        };
         sp.glowX = e.clientX;
         sp.glowY = e.clientY;
         sp.targetGlowX = e.clientX;
@@ -869,6 +1132,7 @@
         sp.targetTy = 0;
         sp.targetSx = 0;
         sp.targetSy = 0;
+        sp.targetDiag = 0;
         sp.targetRx = 0;
         sp.targetRy = 0;
         sp.targetRz = 0;
@@ -1023,27 +1287,113 @@
           }
         }
 
-        // Smooth Apple-style rubber-band resistance (pulls visibly taut all the way up to 400px!)
+        // Smooth Apple-style boundary-overflow liquid stretch:
+        // - Khi con trỏ còn nằm TRONG phạm vi khối: chỉ dịch nhẹ vị trí theo tay (chưa kéo giãn biến dạng)
+        // - Chỉ khi kéo dí VƯỢT RA NGOÀI cạnh trái/phải/trên/dưới của khối: khối mới kéo giãn đàn hồi đúng theo hướng vi phạm!
         const isLayoutTug = Boolean(currentSettings.layoutEdit && sp.layoutDraggable);
-        const maxShiftX = isLayoutTug ? 56 : 18;
-        const maxShiftY = isLayoutTug ? 48 : 15;
-        sp.targetTx = maxShiftX * Math.tanh(dx / (isLayoutTug ? 260 : maxShiftX * 1.65));
-        sp.targetTy = maxShiftY * Math.tanh(dy / (isLayoutTug ? 260 : maxShiftY * 1.65));
+        if (isLayoutTug) {
+          const maxShiftX = 56;
+          const maxShiftY = 48;
+          sp.targetTx = maxShiftX * Math.tanh(dx / 260);
+          sp.targetTy = maxShiftY * Math.tanh(dy / 260);
+          const pullX = Math.tanh(Math.abs(dx) / 250);
+          const pullY = Math.tanh(Math.abs(dy) / 250);
+          const pullTotal = Math.tanh(dist / 270);
+          sp.targetSx = (0.19 * pullX - 0.085 * pullY) * 1.32;
+          sp.targetSy = (0.19 * pullY - 0.085 * pullX) * 1.32;
+          sp.target = 0.945 + 0.085 * pullTotal;
+          sp.targetPulse = 0.86 + 0.14 * pullTotal;
+        } else {
+          const rr = sp.restRect;
+          const rw = rr ? (rr.right - rr.left) : 0;
+          const rh = rr ? (rr.bottom - rr.top) : 0;
+          const isPopupCard = Boolean(
+            this.pressedPillEl.classList.contains('ytp-popup') ||
+            this.pressedPillEl.classList.contains('ytp-contextmenu') ||
+            this.pressedPillEl.classList.contains('ytdm-replies-panel') ||
+            this.pressedPillEl.classList.contains('ytdm-ctx-menu')
+          );
+          const isCirclePill = Boolean(
+            !isPopupCard &&
+            rr && rw > 8 && rh > 8 &&
+            Math.max(rw, rh) <= 96 &&
+            Math.abs(rw - rh) <= Math.min(rw, rh) * 0.25
+          );
 
-        // Volume-preserving anisotropic liquid stretch along the drag axis
-        const pullX = Math.tanh(Math.abs(dx) / (isLayoutTug ? 250 : 52));
-        const pullY = Math.tanh(Math.abs(dy) / (isLayoutTug ? 250 : 52));
-        const pullTotal = Math.tanh(dist / (isLayoutTug ? 270 : 58));
-        sp.targetSx = (0.19 * pullX - 0.085 * pullY) * (isLayoutTug ? 1.32 : 1.0);
-        sp.targetSy = (0.19 * pullY - 0.085 * pullX) * (isLayoutTug ? 1.32 : 1.0);
-        // Gently lifts out of pressed state into glossy stretched droplet as you tug it
-        sp.target = 0.945 + 0.085 * pullTotal;
-        sp.targetPulse = 0.86 + 0.14 * pullTotal;
-        // 3D perspective tilt when dragging Settings / Context menu glass cards
-        if (this.pressedPillEl.classList.contains('ytp-popup') || this.pressedPillEl.classList.contains('ytp-contextmenu')) {
-          sp.targetRy = 10.5 * Math.tanh(dx / 65);
-          sp.targetRx = 10.5 * Math.tanh(-dy / 65);
-          sp.targetRz = 2.4 * Math.tanh(dx / 95);
+          // Trong lòng khối: dịch chuyển vi mô rất nhẹ để có cảm giác bám tay nhưng không kéo giãn
+          const innerTx = 3.2 * Math.tanh(dx / 30);
+          const innerTy = 2.6 * Math.tanh(dy / 30);
+
+          if (isCirclePill) {
+            // Nút tròn: kiểm tra vượt biên hình tròn thật (radius = rw*0.5) và kéo giãn CHÉO đúng theo góc kéo θ!
+            const rCx = (rr.left + rr.right) * 0.5;
+            const rCy = (rr.top + rr.bottom) * 0.5;
+            const radX = e.clientX - rCx;
+            const radY = e.clientY - rCy;
+            const radDist = Math.hypot(radX, radY);
+            const radius = Math.min(rw, rh) * 0.5;
+            const radOver = Math.max(0, radDist - radius);
+
+            if (radOver > 0.5) {
+              const ang = Math.atan2(radY, radX);
+              const cosA = Math.cos(ang);
+              const sinA = Math.sin(ang);
+              const pull = Math.tanh(radOver / 46);
+              sp.diagAngle = ang;
+              sp.targetDiag = 0.22 * pull;
+              sp.targetSx = 0;
+              sp.targetSy = 0;
+              sp.targetTx = innerTx + 16.5 * Math.tanh((radOver * cosA) / 34);
+              sp.targetTy = innerTy + 13.5 * Math.tanh((radOver * sinA) / 34);
+              sp.target = 0.945 + 0.045 * pull;
+              sp.targetPulse = 0.86 + 0.14 * pull;
+            } else {
+              sp.targetDiag = 0;
+              sp.targetSx = 0;
+              sp.targetSy = 0;
+              sp.targetTx = innerTx;
+              sp.targetTy = innerTy;
+              sp.target = 0.945;
+              sp.targetPulse = 0.86;
+            }
+          } else {
+            const overX = rr
+              ? (e.clientX > rr.right ? (e.clientX - rr.right) : (e.clientX < rr.left ? (e.clientX - rr.left) : 0))
+              : dx;
+            const overY = rr
+              ? (e.clientY > rr.bottom ? (e.clientY - rr.bottom) : (e.clientY < rr.top ? (e.clientY - rr.top) : 0))
+              : dy;
+            const overDist = Math.hypot(overX, overY);
+
+            const overTx = 16.5 * Math.tanh(overX / 34);
+            const overTy = 13.5 * Math.tanh(overY / 34);
+            sp.targetTx = innerTx + overTx;
+            sp.targetTy = innerTy + overTy;
+            sp.targetDiag = 0;
+
+            if (overDist > 0.5) {
+              const pull = Math.tanh(overDist / 48);
+              const overDist2 = overDist * overDist;
+              const cos2 = (overX * overX) / overDist2;
+              const sin2 = (overY * overY) / overDist2;
+              sp.targetSx = pull * (0.195 * cos2 - 0.088 * sin2);
+              sp.targetSy = pull * (0.195 * sin2 - 0.088 * cos2);
+              sp.target = 0.945 + 0.065 * pull;
+              sp.targetPulse = 0.86 + 0.14 * pull;
+            } else {
+              sp.targetSx = 0;
+              sp.targetSy = 0;
+              sp.target = 0.945;
+              sp.targetPulse = 0.86;
+            }
+
+            // 3D perspective tilt when dragging Settings / Context menu glass cards
+            if (this.pressedPillEl.classList.contains('ytp-popup') || this.pressedPillEl.classList.contains('ytp-contextmenu')) {
+              sp.targetRy = 2.2 * Math.tanh(dx / 45) + 9.2 * Math.tanh(overX / 58);
+              sp.targetRx = 2.2 * Math.tanh(-dy / 45) + 9.2 * Math.tanh(-overY / 58);
+              sp.targetRz = 2.4 * Math.tanh(overX / 85);
+            }
+          }
         }
 
         this.markDirty(12);
@@ -1208,6 +1558,7 @@
           sp.targetTy = 0;
           sp.targetSx = 0;
           sp.targetSy = 0;
+          sp.targetDiag = 0;
           sp.targetRx = 0;
           sp.targetRy = 0;
           sp.targetRz = 0;
@@ -1217,6 +1568,7 @@
             sp.targetGlowY = e.clientY;
             if (wasDragged) {
               sp.vel += 1.25 * Math.min(1, sp.dragDist / 45);
+              playGlassHaptic('snap', 1);
             } else {
               sp.vel = Math.max(sp.vel, 2.65);
               // Give a quick tap enough glow to bloom smoothly even if released in < 60ms
@@ -1457,6 +1809,15 @@
         });
         this.ensureLoop();
       };
+      this.onContextClickCapture = (e) => {
+        if (!e) return;
+        this.lastContextClick = {
+          x: e.clientX,
+          y: e.clientY,
+          ts: performance.now()
+        };
+      };
+      this.playerEl.addEventListener('contextmenu', this.onContextClickCapture, true);
       this.playerEl.addEventListener('contextmenu', this.onContextMenuOpen, { passive: false });
 
       // Combo synergy with YouTube Danmaku: luminous liquid shockwave sweeps across bar & pushes EVERY individual icon outward!
@@ -1530,15 +1891,42 @@
         this.ensureLoop();
       };
       this.playerEl.addEventListener('yt-danmaku-toggle', this.onDanmakuToggle, { passive: true });
-      this.onDanmakuRepliesChange = () => {
+      this.onDanmakuRepliesChange = (ev) => {
         if (this.isSleeping) this.wakeFromSleep();
+        const d = ev && ev.detail;
+        if (d && d.originRect && Number.isFinite(d.originRect.left)) {
+          this.pendingRepliesOriginRect = {
+            left: d.originRect.left,
+            top: d.originRect.top,
+            width: d.originRect.width,
+            height: d.originRect.height,
+            ts: Number(d.originRect.ts) || performance.now()
+          };
+        }
+        if (d && d.originPoint && Number.isFinite(d.originPoint.x)) {
+          this.lastContextClick = {
+            x: d.originPoint.x,
+            y: d.originPoint.y,
+            ts: performance.now()
+          };
+        }
         this.layoutDirty = true;
-        this.markDirty(36);
+        this.markDirty(48);
+        if (d && d.open) {
+          queueMicrotask(() => {
+            if (!this.disposed && currentSettings.enabled) this.renderFrame(true);
+          });
+        }
         this.ensureLoop();
       };
       this.onDanmakuRepliesBump = (ev) => {
         if (this.isSleeping) this.wakeFromSleep();
         const el = this.activeContextEl;
+        if (this.contextLiquidMorph && (!el || this.contextLiquidMorph.el === el)) {
+          this.cleanupLiquidOpenMorph(this.contextLiquidMorph);
+          this.contextLiquidMorph = null;
+          this.lastContextGeometrySig = '';
+        }
         if (el && el.classList && el.classList.contains('ytdm-replies-panel')) {
           const sp = this.getOrCreateSpring(el);
           sp.popIn = true;
@@ -1556,10 +1944,12 @@
           sp.targetTy = 0;
           sp.targetSx = 0;
           sp.targetSy = 0;
+          sp.targetDiag = 0;
           sp.targetRx = 0;
           sp.targetRy = 0;
           sp.vel = Math.max(sp.vel, 0.85);
           if (dir) {
+            playGlassHaptic('slide', dir);
             // Đẩy nẩy đàn hồi theo đúng hướng trượt (dir = +1: trượt sang trái vào Dịch; dir = -1: trượt sang phải quay lại)
             const push = -dir;
             sp.tx = Math.max(-22, Math.min(22, sp.tx + push * 9));
@@ -1611,25 +2001,376 @@
       };
       this.playerEl.addEventListener('yt-danmaku-pinned-change', this.onDanmakuPinnedChange, { passive: true });
 
-      // Lắng nghe phím M (tắt / bật tiếng YouTube) → lắc elastic 3 lần trên khối volume + phát âm thanh nảy tương ứng
+      // Lắng nghe phím M (tắt/bật tiếng) → lắc elastic 3 lần + sáng viền nút Volume (không scale đẩy nẩy),
+      // phím Space / K → dí giữ nút Play/Pause (ép lún + sáng viền suốt lúc giữ, thả ra bật nẩy),
+      // và phím tua ArrowLeft/ArrowRight/J/L → kéo giãn hộp thời gian + hướng sáng viền theo chiều tua tiến/lùi!
+      this.heldPlayKey = null;
+      this.heldMuteKey = null;
+      this.heldSeekKey = null;
+      this.heldShortcutKeys = new Map();
+      this.seekPulseReleaseTimer = 0;
+      this.lastSeekEffectMs = 0;
+      this.pressShortcutButton = (keyId, targetBtnEl, hapticKind = 'tap', hapticDir = 1) => {
+        if (this.disposed || !currentSettings.enabled || !targetBtnEl || !targetBtnEl.isConnected) return false;
+        const pillEl = targetBtnEl.closest('[data-yt-lg-pill="1"]') || targetBtnEl;
+        if (!pillEl || !pillEl.isConnected) return false;
+        const br = targetBtnEl.getBoundingClientRect();
+        if (br.width < 6 || br.height < 6) return false;
+        if (this.isSleeping) this.wakeFromSleep();
+        if (hapticKind) playGlassHaptic(hapticKind, hapticDir);
+        const cx = br.left + br.width * 0.5;
+        const cy = br.top + br.height * 0.5;
+        const sp = this.getOrCreateSpring(pillEl);
+        sp.pressed = true;
+        sp.popIn = false;
+        sp.unlock = false;
+        sp.detached = false;
+        sp.delay = 0;
+        sp.glowX = cx;
+        sp.glowY = cy;
+        sp.targetGlowX = cx;
+        sp.targetGlowY = cy;
+        sp.target = 0.935;
+        sp.vel = Math.min(sp.vel, -1.25);
+        sp.targetTx = 0;
+        sp.targetTy = 0;
+        sp.targetSx = 0;
+        sp.targetSy = 0;
+        sp.targetDiag = 0;
+        sp.targetRx = 0;
+        sp.targetRy = 0;
+        sp.targetRz = 0;
+        sp.pulse = Math.max(sp.pulse, 0.68);
+        sp.targetPulse = 0.94;
+        this.heldShortcutKeys.set(keyId, { pillEl });
+        this.markDirty(64);
+        this.ensureLoop();
+        return true;
+      };
+      this.releaseShortcutButton = (keyId) => {
+        const held = this.heldShortcutKeys.get(keyId);
+        if (!held) return;
+        this.heldShortcutKeys.delete(keyId);
+        if (this.disposed || !held.pillEl || !held.pillEl.isConnected) return;
+        const sp = this.getOrCreateSpring(held.pillEl);
+        sp.pressed = false;
+        sp.target = 1.0;
+        sp.vel = Math.max(sp.vel, 2.75);
+        sp.pulse = Math.max(sp.pulse, 0.72);
+        sp.targetPulse = 0;
+        this.markDirty(64);
+        this.ensureLoop();
+      };
+      this.getTimePillEl = () => (
+        this.chromeControls && (
+          this.chromeControls.querySelector('.ytp-time-display .ytp-time-wrapper[data-yt-lg-pill="1"]') ||
+          this.chromeControls.querySelector('.ytp-time-display[data-yt-lg-pill="1"]') ||
+          this.chromeControls.querySelector('.ytp-time-display .ytp-time-wrapper') ||
+          this.chromeControls.querySelector('.ytp-time-display')
+        )
+      );
+      this.getActivePlayButtonEl = () => {
+        const useCenter = Boolean(
+          this.centerPlayBtn &&
+          this.centerPlayBtn.isConnected &&
+          currentSettings.playButtonPosition === 'center' &&
+          !this.isMiniplayerActive()
+        );
+        return useCenter
+          ? this.centerPlayBtn
+          : (this.chromeControls && this.chromeControls.querySelector('.ytp-play-button'));
+      };
+      this.releaseHeldPlayKey = () => {
+        if (!this.heldPlayKey) return;
+        const held = this.heldPlayKey;
+        this.heldPlayKey = null;
+        if (this.disposed || !held.btnEl || !held.btnEl.isConnected) return;
+        const sp = this.getOrCreateSpring(held.btnEl);
+        sp.pressed = false;
+        sp.target = 1.0;
+        sp.vel = Math.max(sp.vel, 2.75);
+        sp.pulse = Math.max(sp.pulse, 0.68);
+        sp.targetPulse = 0;
+        playGlassHaptic('play-release', 1);
+        this.markDirty(64);
+        this.ensureLoop();
+      };
+      this.releaseHeldMuteKey = () => {
+        if (!this.heldMuteKey) return;
+        const held = this.heldMuteKey;
+        this.heldMuteKey = null;
+        if (this.disposed || !held.btnEl || !held.btnEl.isConnected) return;
+        const sp = this.getOrCreateSpring(held.btnEl);
+        sp.pulse = Math.max(sp.pulse, 0.64);
+        sp.targetPulse = 0;
+        this.markDirty(48);
+        this.ensureLoop();
+      };
+      this.releaseHeldSeekKey = (immediate = false) => {
+        if (!this.heldSeekKey) return;
+        const held = this.heldSeekKey;
+        this.heldSeekKey = null;
+        const doRelease = () => {
+          this.seekPulseReleaseTimer = 0;
+          if (this.disposed || this.heldSeekKey) return;
+          if (!held.btnEl || !held.btnEl.isConnected) return;
+          const sp = this.getOrCreateSpring(held.btnEl);
+          sp.targetTx = 0;
+          sp.targetTy = 0;
+          sp.targetSx = 0;
+          sp.targetSy = 0;
+          sp.target = 1.0;
+          sp.pulse = Math.max(sp.pulse, 0.85);
+          sp.targetPulse = 0;
+          this.markDirty(64);
+          this.ensureLoop();
+        };
+        if (this.seekPulseReleaseTimer) {
+          clearTimeout(this.seekPulseReleaseTimer);
+          this.seekPulseReleaseTimer = 0;
+        }
+        const elapsed = performance.now() - (this.lastSeekEffectMs || 0);
+        const minHoldMs = immediate ? 0 : Math.max(0, 125 - elapsed);
+        if (minHoldMs > 8) {
+          this.seekPulseReleaseTimer = setTimeout(doRelease, minHoldMs);
+        } else {
+          doRelease();
+        }
+      };
+      this.triggerTimePillSeekEffect = (dir, strength = 1.0, isHold = false, isRepeat = false, keyCode = '') => {
+        if (this.disposed || !currentSettings.enabled) return;
+        const timePill = this.getTimePillEl();
+        if (!timePill || !timePill.isConnected) return;
+        const tr = timePill.getBoundingClientRect();
+        if (tr.width < 12 || tr.height < 6) return;
+
+        if (this.isSleeping) this.wakeFromSleep();
+        const glowX = dir > 0 ? (tr.right - 2) : (tr.left + 2);
+        const glowY = tr.top + tr.height * 0.5;
+        const sp = this.getOrCreateSpring(timePill);
+        sp.popIn = false;
+        sp.unlock = false;
+        sp.detached = false;
+        sp.delay = 0;
+        sp.glowX = glowX;
+        sp.glowY = glowY;
+        sp.targetGlowX = glowX;
+        sp.targetGlowY = glowY;
+        sp.targetTx = dir * 11.5 * strength;
+        sp.targetTy = 0;
+        sp.targetSx = 0.15 * strength;
+        sp.targetSy = -0.07 * strength;
+        sp.target = 1.032;
+        sp.vtx += dir * (isRepeat ? 40 : 72) * strength;
+        sp.vsx += (isRepeat ? 0.35 : 0.68) * strength;
+        // Giữ ánh sáng viền ở mức tối đa 1.0 ngay lập tức để mỗi cú bấm tua luôn bừng sáng rõ rệt!
+        sp.pulse = 1.0;
+        sp.targetPulse = 1.0;
+        this.lastSeekEffectMs = performance.now();
+        this.markDirty(72);
+        this.ensureLoop();
+
+        if (this.seekPulseReleaseTimer) {
+          clearTimeout(this.seekPulseReleaseTimer);
+          this.seekPulseReleaseTimer = 0;
+        }
+        if (isHold) {
+          this.heldSeekKey = { code: keyCode, btnEl: timePill, dir };
+        } else {
+          this.heldSeekKey = { code: '', btnEl: timePill, dir };
+          this.seekPulseReleaseTimer = setTimeout(() => {
+            this.releaseHeldSeekKey(true);
+          }, 135);
+        }
+      };
+      this.releaseAllHeldKeys = () => {
+        this.releaseHeldPlayKey();
+        this.releaseHeldMuteKey();
+        this.releaseHeldSeekKey();
+        for (const keyId of Array.from(this.heldShortcutKeys.keys())) {
+          this.releaseShortcutButton(keyId);
+        }
+      };
       this.onMuteKeyDown = (e) => {
-        if (!currentSettings.enabled || !e || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
-        if (String(e.key || '').toLowerCase() !== 'm') return;
+        if (!currentSettings.enabled || !e || e.ctrlKey || e.altKey || e.metaKey) return;
         const tgt = e.target;
-        if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable)) return;
+        if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT' || tgt.isContentEditable)) return;
+        const keyLower = String(e.key || '').toLowerCase();
+        const isMuteKey = !e.shiftKey && keyLower === 'm';
+        const isSpaceKey = !e.shiftKey && (e.code === 'Space' || e.key === ' ');
+        const isKKey = !e.shiftKey && keyLower === 'k';
+        const isCaptionKey = !e.shiftKey && keyLower === 'c';
+        const isTheaterKey = !e.shiftKey && keyLower === 't';
+        const isFullKey = !e.shiftKey && keyLower === 'f';
+        const isToggleShortcut = isCaptionKey || isTheaterKey || isFullKey;
+        const isSeekBack = !e.shiftKey && (e.code === 'ArrowLeft' || e.key === 'ArrowLeft' || keyLower === 'j');
+        const isSeekFwd = !e.shiftKey && (e.code === 'ArrowRight' || e.key === 'ArrowRight' || keyLower === 'l');
+        const isSeekKey = isSeekBack || isSeekFwd;
+
+        if (e.repeat) {
+          // Chặn YouTube tự lặp play/pause, mute, phụ đề, rạp chiếu, toàn màn hình khi người dùng đang dí giữ phím
+          if (isKKey && this.heldPlayKey && this.heldPlayKey.key === 'k') {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            return;
+          }
+          if (isMuteKey && this.heldMuteKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            return;
+          }
+          if (isToggleShortcut && this.heldShortcutKeys.has(keyLower)) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            return;
+          }
+          if (!isSeekKey) return;
+        }
+        if (!isMuteKey && !isSpaceKey && !isKKey && !isSeekKey && !isToggleShortcut) return;
+
         const video = this.playerEl.querySelector('video.html5-main-video') || this.playerEl.querySelector('video');
         if (!video) return;
-        const prevMuted = Boolean(video.muted);
-        window.requestAnimationFrame(() => {
-          if (this.disposed || !currentSettings.enabled) return;
-          const nowMuted = Boolean(video.muted);
-          // Nếu YouTube đổi trạng thái mute (hoặc đang ở 0%/tắt tiếng) → lắc elastic 3 lần + phát SFX tương ứng
-          if (nowMuted !== prevMuted || nowMuted) {
-            this.triggerNormalVolumeBounce(nowMuted ? -1 : 1, !nowMuted);
+
+        if (isMuteKey) {
+          // Sáng viền nút Volume khi nhấn/giữ M (giữ nguyên scale, không đẩy nẩy vì đã có lắc elastic 3 lần riêng)
+          const volArea = this.chromeControls && this.chromeControls.querySelector('.ytp-volume-area');
+          const volPill = volArea ? (volArea.closest('[data-yt-lg-pill="1"]') || volArea) : null;
+          if (volPill && volPill.isConnected) {
+            const vr = volPill.getBoundingClientRect();
+            if (vr.width >= 6 && vr.height >= 6) {
+              if (this.isSleeping) this.wakeFromSleep();
+              const sp = this.getOrCreateSpring(volPill);
+              const cx = vr.left + vr.width * 0.5;
+              const cy = vr.top + vr.height * 0.5;
+              sp.glowX = cx;
+              sp.glowY = cy;
+              sp.targetGlowX = cx;
+              sp.targetGlowY = cy;
+              sp.pulse = Math.max(sp.pulse, 0.58);
+              sp.targetPulse = 0.88;
+              this.heldMuteKey = { btnEl: volPill };
+              this.markDirty(48);
+              this.ensureLoop();
+            }
           }
-        });
+          const prevMuted = Boolean(video.muted);
+          window.requestAnimationFrame(() => {
+            if (this.disposed || !currentSettings.enabled) return;
+            const nowMuted = Boolean(video.muted);
+            // Nếu YouTube đổi trạng thái mute (hoặc đang ở 0%/tắt tiếng) → lắc elastic 3 lần + phát SFX tương ứng
+            if (nowMuted !== prevMuted || nowMuted) {
+              this.triggerNormalVolumeBounce(nowMuted ? -1 : 1, !nowMuted);
+            }
+          });
+          return;
+        }
+
+        const pr = this.playerEl.getBoundingClientRect();
+        if (pr.width < 100 || pr.bottom <= 0 || pr.top >= window.innerHeight) return;
+
+        if (isToggleShortcut) {
+          // Phím C (Phụ đề), T (Rạp chiếu), F (Toàn màn hình): dí lún + sáng viền đúng vị trí nút đang bấm!
+          const sel = isCaptionKey
+            ? '.ytp-subtitles-button'
+            : (isTheaterKey ? '.ytp-size-button' : '.ytp-fullscreen-button');
+          const btnEl = this.chromeControls && this.chromeControls.querySelector(sel);
+          if (btnEl && btnEl.isConnected) {
+            const hapKind = isCaptionKey ? 'toggle' : 'tap';
+            const hapDir = isCaptionKey
+              ? (btnEl.getAttribute('aria-pressed') === 'true' ? -1 : 1)
+              : 1;
+            this.pressShortcutButton(keyLower, btnEl, hapKind, hapDir);
+          }
+          return;
+        }
+
+        if (isSeekKey) {
+          // Kéo giãn hộp thời gian + hướng sáng viền VÀ dí sáng luôn nút tua lùi/tiến ở giữa video!
+          const dir = isSeekFwd ? 1 : -1;
+          const isJL = keyLower === 'j' || keyLower === 'l';
+          const strength = isJL ? 1.18 : 1.0;
+          if (!e.repeat) playGlassHaptic('seek', dir);
+          this.triggerTimePillSeekEffect(dir, strength, true, e.repeat, e.code || keyLower);
+          const centerBtn = dir < 0 ? this.centerBackBtn : this.centerFwdBtn;
+          if (centerBtn && centerBtn.isConnected && currentSettings.playButtonPosition === 'center' && !this.isMiniplayerActive()) {
+            this.pressShortcutButton(dir < 0 ? 'seek-back' : 'seek-fwd', centerBtn, null, dir);
+            const animCls = dir < 0 ? 'yt-lg-pulse-back' : 'yt-lg-pulse-fwd';
+            centerBtn.classList.remove(animCls);
+            void centerBtn.offsetWidth;
+            centerBtn.classList.add(animCls);
+          }
+          return;
+        }
+
+        // Bỏ qua Space nếu đang focus nút/link ngoài player
+        if (isSpaceKey && tgt && !this.playerEl.contains(tgt) && (tgt.tagName === 'BUTTON' || tgt.tagName === 'A')) return;
+
+        const playBtn = this.getActivePlayButtonEl();
+        if (!playBtn || !playBtn.isConnected) return;
+        const cr = playBtn.getBoundingClientRect();
+        if (cr.width < 6 || cr.height < 6) return;
+
+        if (this.isSleeping) this.wakeFromSleep();
+        playGlassHaptic('tap', 1);
+        const cx = cr.left + cr.width * 0.5;
+        const cy = cr.top + cr.height * 0.5;
+        const sp = this.getOrCreateSpring(playBtn);
+        sp.pressed = true;
+        sp.popIn = false;
+        sp.unlock = false;
+        sp.detached = false;
+        sp.delay = 0;
+        sp.glowX = cx;
+        sp.glowY = cy;
+        sp.targetGlowX = cx;
+        sp.targetGlowY = cy;
+        sp.target = 0.935;
+        sp.vel = Math.min(sp.vel, -1.2);
+        sp.targetTx = 0;
+        sp.targetTy = 0;
+        sp.targetSx = 0;
+        sp.targetSy = 0;
+        sp.targetDiag = 0;
+        sp.targetRx = 0;
+        sp.targetRy = 0;
+        sp.targetRz = 0;
+        sp.targetPulse = 0.88;
+        this.heldPlayKey = { key: isSpaceKey ? 'space' : 'k', btnEl: playBtn };
+        this.markDirty(64);
+        this.ensureLoop();
+      };
+      this.onPlaySpaceKeyUp = (e) => {
+        if (!e) return;
+        const keyLower = String(e.key || '').toLowerCase();
+        if (this.heldPlayKey) {
+          const isSpace = e.code === 'Space' || e.key === ' ';
+          const isK = keyLower === 'k';
+          if ((this.heldPlayKey.key === 'space' && isSpace) || (this.heldPlayKey.key === 'k' && isK)) {
+            this.releaseHeldPlayKey();
+          }
+        }
+        if (this.heldMuteKey && keyLower === 'm') {
+          this.releaseHeldMuteKey();
+        }
+        if (this.heldShortcutKeys.has(keyLower)) {
+          this.releaseShortcutButton(keyLower);
+        }
+        if (this.heldSeekKey || this.heldShortcutKeys.has('seek-back') || this.heldShortcutKeys.has('seek-fwd')) {
+          const isBack = e.code === 'ArrowLeft' || e.key === 'ArrowLeft' || keyLower === 'j';
+          const isFwd = e.code === 'ArrowRight' || e.key === 'ArrowRight' || keyLower === 'l';
+          if (isBack) this.releaseShortcutButton('seek-back');
+          if (isFwd) this.releaseShortcutButton('seek-fwd');
+          if ((isBack || isFwd) && this.heldSeekKey && (this.heldSeekKey.code === (e.code || keyLower))) {
+            this.releaseHeldSeekKey();
+          }
+        }
       };
       document.addEventListener('keydown', this.onMuteKeyDown, true);
+      document.addEventListener('keyup', this.onPlaySpaceKeyUp, true);
+      window.addEventListener('blur', this.releaseAllHeldKeys);
 
       // Overscroll rubber-band stretch khi lăn chuột kịch đầu/đáy (hoặc spam lăn) trên Settings, Context Menu & hộp phản hồi KiraDan
       this.onPopupWheel = (e) => {
@@ -1685,6 +2426,7 @@
         sp.vsx = Math.max(-0.9, sp.vsx - 0.16 * mag);
         sp.sx = Math.max(-0.05, sp.sx - 0.007 * mag);
         sp.vrx = Math.max(-160, Math.min(160, sp.vrx - pushDir * 48 * mag));
+        playGlassHaptic('overscroll', pushDir);
 
         if (this.isSleeping) this.wakeFromSleep();
         this.markDirty(36);
@@ -1846,7 +2588,12 @@
         this.playerEl.classList.toggle('yt-lg-popup-glass', Boolean(currentSettings.targets.settingsPopup));
         this.playerEl.classList.toggle('yt-lg-caption-glass', Boolean(currentSettings.targets.subtitles));
         this.playerEl.classList.toggle('yt-lg-pinned', Boolean(currentSettings.pinControlBar));
-        this.playerEl.classList.toggle('yt-lg-layout-edit', Boolean(currentSettings.layoutEdit));
+        const prevLayoutEdit = this.playerEl.classList.contains('yt-lg-layout-edit');
+        const nextLayoutEdit = Boolean(currentSettings.layoutEdit);
+        this.playerEl.classList.toggle('yt-lg-layout-edit', nextLayoutEdit);
+        if (nextLayoutEdit !== prevLayoutEdit) {
+          this.triggerLayoutEditWave(nextLayoutEdit);
+        }
         if (!currentSettings.layoutEdit && this.detachedDrag) {
           this.cancelDetachedDrag();
         }
@@ -2465,6 +3212,14 @@
           e.preventDefault();
           e.stopPropagation();
           e.stopImmediatePropagation();
+          const tr = toggleDiv.getBoundingClientRect();
+          if (tr.width > 4 && tr.height > 4) {
+            this.lastLayoutToggleOrigin = {
+              x: tr.left + tr.width * 0.5,
+              y: tr.top + tr.height * 0.5,
+              ts: performance.now()
+            };
+          }
           persistSettingsPatch({ layoutEdit: !currentSettings.layoutEdit });
         };
         row.addEventListener('click', toggleLayoutEdit);
@@ -3048,17 +3803,24 @@
           pRect = this.playerEl.getBoundingClientRect();
           if (pRect.width < 100 || pRect.height < 80) break;
         }
-        const cr = cand.getBoundingClientRect();
-        // Guard against Frame-0 unmeasured full-width contextmenu layout flash
-        if (cr.width < 80 || cr.height < 40 || cr.width > 540 || cr.height > 720) {
+        // Guard against Frame-0 unmeasured full-width contextmenu layout flash using untransformed layout size
+        // (immune to CSS transform: scale(...) during Liquid Open Morph dot phase!)
+        const ow = cand.offsetWidth;
+        const oh = cand.offsetHeight;
+        if (ow < 80 || oh < 40 || ow > 540 || oh > 720) {
           continue;
         }
-        // Verify this context menu overlaps this player (with generous edge tolerance)
-        const overlaps =
-          cr.right >= pRect.left - 40 &&
-          cr.left <= pRect.right + 40 &&
-          cr.bottom >= pRect.top - 40 &&
-          cr.top <= pRect.bottom + 40;
+        const isMorphingThis = Boolean(this.contextLiquidMorph && this.contextLiquidMorph.el === cand);
+        let overlaps = isMorphingThis;
+        if (!overlaps) {
+          const cr = cand.getBoundingClientRect();
+          // Verify this context menu overlaps this player (with generous edge tolerance)
+          overlaps =
+            cr.right >= pRect.left - 40 &&
+            cr.left <= pRect.right + 40 &&
+            cr.bottom >= pRect.top - 40 &&
+            cr.top <= pRect.bottom + 40;
+        }
         if (overlaps) {
           if (cand.classList.contains('ytdm-replies-panel')) {
             if (!danmakuFallback) danmakuFallback = cand;
@@ -3076,26 +3838,42 @@
     beginSettingsClose(el) {
       if (!el || !el.isConnected) return;
       const prevMorph = this.settingsLiquidMorph;
-      const startU = prevMorph ? Math.max(0.06, Math.min(1.22, prevMorph.u)) : 1.0;
-      const prevVel = prevMorph ? prevMorph.vel : 0.0;
+      const interruptedOpen = Boolean(prevMorph);
+      const fromBox = prevMorph && prevMorph.lastBox ? { ...prevMorph.lastBox } : null;
       this.settingsLiquidMorph = null;
+      if (prevMorph) {
+        this.cleanupLiquidOpenMorph(prevMorph, true);
+      }
 
       this.pillSprings.delete(el);
       this.wasSettingsOpen = false;
       this.resetPopupMorph();
 
       el.classList.add('yt-lg-popup-closing');
+      playGlassHaptic('close', -1);
       const r = el.getBoundingClientRect();
       const launchDist = Math.min(240, Math.max(135, Math.round((r.height || 220) * 0.72 + 48)));
-      // Anticipate-and-slam suction curve: brief crisp apex hang when closing from open,
-      // then accelerating gravity+suction plunge hitting u = 0 at PEAK velocity (non-linear & interruptible!)
-      const initVel = startU > 0.72
-        ? Math.max(2.35, Math.min(3.4, prevVel * 0.35 + 2.55))
-        : Math.min(prevVel * 0.35, -1.8);
+
+      let startU = 1.0;
+      if (interruptedOpen && fromBox) {
+        const gearSize = 44;
+        const hProg = (fromBox.height - gearSize) / Math.max(24, (r.height || 240) - gearSize);
+        startU = Math.max(0.18, Math.min(1.0, hProg));
+      } else if (interruptedOpen) {
+        startU = 0.65;
+      }
+      // Khi ngắt ngang giữa lúc đang bung mở (giống vuốt thanh điều hướng iPhone lúc app đang mở dở):
+      // KHÔNG đẩy lên thêm một nhịp nào nữa — lập tức giật ngược với vận tốc âm (-6.2) chạy lẹ về nút Cài đặt!
+      // Khi đóng từ trạng thái đã mở hẳn: giữ nguyên đường cong anticipate-and-slam cũ.
+      const initVel = interruptedOpen ? -6.2 : 2.55;
       this.closingSettings = {
         el,
         u: startU,
+        startU,
         vel: initVel,
+        interruptedOpen,
+        fromBox,
+        lastBox: fromBox ? { ...fromBox } : null,
         lastMs: performance.now(),
         startMs: performance.now(),
         duration: 240,
@@ -3275,6 +4053,397 @@
       sp.vsy += vsy;
     }
 
+    /* Unified High-FPS iOS 26 Liquid Glass Open Morph Engine (460ms snappy; adaptive ~520-620ms for long Replies flight):
+     *  - Zero per-frame WebGL swapchain reallocations (fixed bucketed canvas box + static union rect when close!)
+     *  - Zero SVG filter DAG rebuilds (pure GPU compositor blur + scale + clip-path -> rock-solid 60/120fps!)
+     *  - Settings & Video Right-Click: icons & text blur-materialize IMMEDIATELY alongside the emerging droplet (0..100ms)
+     *  - Fully composable with live mid-morph rubber-band drag-stretch & 3D tilt! */
+    createLiquidOpenMorph(el, mode, startRect, restRect, slot, anchorEl = null, baseOffsetSec = 0) {
+      const startW = Math.max(24, Number(startRect.width) || 44);
+      const startH = Math.max(24, Number(startRect.height) || 44);
+      const startCx = Number(startRect.left) + startW * 0.5;
+      const startCy = Number(startRect.top) + startH * 0.5;
+      const restCx = restRect.left + restRect.width * 0.5;
+      const restCy = restRect.top + restRect.height * 0.5;
+      const travelDist = Math.hypot(restCx - startCx, restCy - startCy);
+      const travelExtra = mode === 'replies'
+        ? Math.min(0.16, Math.max(0, (travelDist - 80) / 3000))
+        : 0;
+
+      // Pre-compute ONE fixed canvas size for the entire morph so canvas.width/height NEVER reallocate per frame!
+      const PAD = 68;
+      const uL = Math.floor(Math.min(startRect.left, restRect.left) - PAD);
+      const uT = Math.floor(Math.min(startRect.top, restRect.top) - PAD);
+      const uR = Math.ceil(Math.max(startRect.left + startW, restRect.right) + PAD);
+      const uB = Math.ceil(Math.max(startRect.top + startH, restRect.bottom) + PAD);
+      const uW = uR - uL;
+      const uH = uB - uT;
+      const useStaticUnion = mode !== 'replies' && uW <= 680 && uH <= 760;
+      const fixedW = useStaticUnion
+        ? Math.ceil(uW / 32) * 32
+        : Math.ceil((Math.max(restRect.width, startW) * 1.18 + PAD * 2) / 32) * 32;
+      const fixedH = useStaticUnion
+        ? Math.ceil(uH / 32) * 32
+        : Math.ceil((Math.max(restRect.height, startH) * 1.18 + PAD * 2) / 32) * 32;
+
+      return {
+        el,
+        mode,
+        slot,
+        anchorEl,
+        startMs: performance.now(),
+        baseOffsetSec: Math.max(0, Number(baseOffsetSec) || 0),
+        durationSec: 0.42 + travelExtra,
+        startW,
+        startH,
+        startCx,
+        startCy,
+        travelDist,
+        lastRestW: restRect.width,
+        lastRestH: restRect.height,
+        useStaticUnion,
+        staticLeft: uL,
+        staticTop: uT,
+        fixedW,
+        fixedH,
+        lastCanvasLeft: NaN,
+        lastCanvasTop: NaN,
+        lastCanvasW: 0,
+        lastCanvasH: 0,
+        rebounded: false,
+        filterCleared: false,
+        lastBlurStr: '',
+        touchedChildren: new Set()
+      };
+    }
+
+    cleanupLiquidOpenMorph(m, keepOuterTransform = false) {
+      if (!m) return;
+      const el = m.el;
+      if (el && el.isConnected) {
+        el.classList.remove('yt-lg-morph-open-active');
+        el.style.removeProperty('--yt-lg-morph-r');
+        el.style.removeProperty('clip-path');
+        el.style.opacity = '';
+        el.style.filter = '';
+        if (!keepOuterTransform && !this.pillSprings.has(el)) {
+          this.cancelPopupTransform(el);
+        }
+      }
+      if (m.touchedChildren && m.touchedChildren.size > 0) {
+        for (const ch of m.touchedChildren) {
+          if (ch && ch.isConnected) {
+            ch.style.opacity = '';
+            ch.style.filter = '';
+          }
+        }
+        m.touchedChildren.clear();
+      }
+      const canvas = m.slot === 'settings' ? this.popupCanvas : this.contextCanvas;
+      if (canvas) canvas.classList.remove('yt-lg-morphing');
+    }
+
+    evaluateLiquidOpenMorph(m, restRect, baseRadius, nowMs) {
+      const clamp01 = (v) => (v < 0 ? 0 : (v > 1 ? 1 : v));
+      const smoothstep = (e0, e1, x) => {
+        const t = clamp01((x - e0) / Math.max(1e-4, e1 - e0));
+        return t * t * (3 - 2 * t);
+      };
+      const springStep = (tau, omega, zeta) => {
+        if (tau <= 0) return 0;
+        const s = Math.sqrt(Math.max(1e-4, 1 - zeta * zeta));
+        const wd = omega * s;
+        const env = Math.exp(-zeta * omega * tau);
+        return 1 - env * (Math.cos(wd * tau) + (zeta / s) * Math.sin(wd * tau));
+      };
+
+      const elapsed = Math.max(0, (nowMs - m.startMs) / 1000) + (m.baseOffsetSec || 0);
+      const T = m.durationSec;
+      if (elapsed >= T) {
+        return { done: true };
+      }
+
+      const p = clamp01(elapsed / T);
+      const ts = elapsed * (0.46 / T);
+
+      const restCx = restRect.left + restRect.width * 0.5;
+      const restCy = restRect.top + restRect.height * 0.5;
+      const dx = restCx - m.startCx;
+      const dy = restCy - m.startCy;
+      const dist = Math.hypot(dx, dy);
+      const ux = dist > 6 ? (dx / dist) : -0.36;
+      const uy = dist > 6 ? (dy / dist) : 0.93;
+
+      const isRepliesFlight = m.mode === 'replies' && dist > 60;
+
+      // Snappy 460ms underdamped spring response (immediate launch, peaking ~200-235ms at 105.5% H / 104% W, settling cleanly by 460ms!)
+      const hSpring = springStep(Math.max(0, ts - 0.012), 22.8, 0.66);
+      const wSpring = springStep(Math.max(0, ts - 0.036), 22.2, 0.69);
+      const posF = springStep(Math.max(0, ts - 0.008), 22.0, 0.72);
+
+      const earlyPull = ts < 0.14 ? Math.sin(Math.pow(clamp01(ts / 0.14), 0.9) * Math.PI) : 0;
+      const dropEnv = (p > 0.01 && p < 0.38) ? Math.sin(Math.pow((p - 0.01) / 0.37, 0.82) * Math.PI) : 0;
+
+      let curW, curH, curCx, curCy;
+      if (isRepliesFlight) {
+        // Replies button (horizontal pill) liquefies smoothly into a plump aerodynamic droplet,
+        // glides along a gentle upward arc toward top-left, then blooms into the Replies panel!
+        const condenseT = smoothstep(0.0, 0.15, p);
+        const dropStartW = Math.min(m.startW, Math.max(46, m.startH * 1.48));
+        const dropStartH = Math.max(m.startH, 48);
+        const effStartW = m.startW + (dropStartW - m.startW) * condenseT;
+        const effStartH = m.startH + (dropStartH - m.startH) * condenseT;
+        const wRaw = effStartW + (restRect.width - effStartW) * wSpring;
+        const hRaw = effStartH + (restRect.height - effStartH) * hSpring;
+        curW = Math.max(28, wRaw * (1 - 0.14 * dropEnv));
+        curH = Math.max(24, hRaw + restRect.height * 0.08 * earlyPull);
+
+        const flightBell = (p > 0.01 && p < 0.44)
+          ? Math.sin(Math.pow((p - 0.01) / 0.43, 0.85) * Math.PI)
+          : 0;
+        let perpX = -uy;
+        let perpY = ux;
+        if (perpY > 0) {
+          perpX = -perpX;
+          perpY = -perpY;
+        }
+        const arcMag = Math.min(54, dist * 0.12) * flightBell;
+        curCx = m.startCx + dx * posF + perpX * arcMag;
+        curCy = m.startCy + dy * posF + perpY * arcMag;
+      } else {
+        const wRaw = m.startW + (restRect.width - m.startW) * wSpring;
+        const hRaw = m.startH + (restRect.height - m.startH) * hSpring;
+        curW = Math.max(24, wRaw * (1 - 0.15 * dropEnv) + restRect.width * 0.02 * earlyPull);
+        curH = Math.max(24, hRaw + restRect.height * 0.10 * earlyPull);
+        curCx = m.startCx + dx * posF;
+        curCy = m.startCy + dy * posF;
+      }
+
+      // Giant stadium capsule -> final rounded rect corner crystallization
+      const pillR = Math.min(curW, curH) * 0.5;
+      const pillMix = 1 - smoothstep(0.24, 0.68, p);
+      const curR = pillR * pillMix + baseRadius * (1 - pillMix);
+
+      // Organic liquid bean / teardrop SDF warp peaking at 45-100ms
+      const warpEnvRaw = (p > 0.01 && p < 0.37)
+        ? Math.sin(Math.pow((p - 0.01) / 0.36, 0.82) * Math.PI)
+        : 0;
+      const warpBoost = isRepliesFlight ? 1.16 : 1.0;
+      const warpEnv = warpEnvRaw * warpBoost;
+      let warp = null;
+      let warpPad = 0;
+      let shearX = 0;
+      let shearY = 0;
+      if (warpEnv > 0.01) {
+        const diag = ux * uy;
+        const effDiag = Math.abs(diag) > 0.06 ? diag : (ux >= 0 ? 0.24 : -0.24) * (uy >= 0 ? 1 : -1);
+        shearX = Math.max(-0.54, Math.min(0.54, effDiag * 0.50 * warpEnv));
+        shearY = Math.max(-0.22, Math.min(0.22, effDiag * 0.16 * warpEnv));
+        const taperY = Math.max(-0.32, Math.min(0.32, -uy * 0.24 * warpEnv));
+        const taperX = Math.max(-0.24, Math.min(0.24, -ux * 0.16 * warpEnv));
+        warp = [shearX, shearY, taperY, taperX];
+        warpPad = Math.ceil(Math.max(curW, curH) * (Math.abs(shearX) + Math.abs(shearY)) * 0.52 + 22);
+      }
+
+      // Inner content optical reveal:
+      //  • Settings & Video Right-Click: IMMEDIATELY visible (0.35 -> 1.0 over 0..95ms) with fast GPU blur (6px -> 0px by 160ms)
+      //  • Replies Panel flight: fades & sharpens in smoothly as the droplet arrives at top-left
+      const isFastReveal = m.mode === 'settings' || m.mode === 'context';
+      const cOpac = isFastReveal
+        ? (0.35 + 0.65 * smoothstep(0.0, 0.22, p))
+        : smoothstep(0.10, 0.34, p);
+      const blurT = isFastReveal
+        ? (1 - smoothstep(0.0, 0.38, p))
+        : (1 - smoothstep(0.10, 0.44, p));
+      const cBlur = Math.round(6.0 * blurT * blurT * 2) / 2;
+
+      const boxSx = curW / Math.max(1, restRect.width);
+      const boxSy = curH / Math.max(1, restRect.height);
+
+      return {
+        done: false,
+        p,
+        box: {
+          left: curCx - curW * 0.5,
+          top: curCy - curH * 0.5,
+          width: curW,
+          height: curH,
+          borderRadius: curR
+        },
+        warp,
+        warpPad,
+        clickPulse: 0,
+        clickX: undefined,
+        clickY: undefined,
+        dom: {
+          tx: curCx - restCx,
+          ty: curCy - restCy,
+          scaleX: boxSx,
+          scaleY: boxSy,
+          shearX,
+          shearY,
+          tilt3d: '',
+          rCss: curR / Math.max(0.22, Math.min(boxSx, boxSy))
+        },
+        content: {
+          opacity: cOpac,
+          blur: cBlur
+        }
+      };
+    }
+
+    // Compute zero-reallocation canvas viewport bounds for an active Liquid Open Morph
+    computeMorphCanvasBounds(m, box, warpPad, minMargin) {
+      const needMargin = Math.max(minMargin, (warpPad || 0) + 14);
+      const reqW = Math.ceil(box.width + needMargin * 2);
+      const reqH = Math.ceil(box.height + needMargin * 2);
+      // Only grow fixedW/fixedH if live drag-stretch actually exceeds the pre-allocated budget
+      if (reqW > m.fixedW) m.fixedW = Math.ceil(reqW / 32) * 32;
+      if (reqH > m.fixedH) m.fixedH = Math.ceil(reqH / 32) * 32;
+
+      if (m.useStaticUnion) {
+        const fitsStatic =
+          box.left - needMargin >= m.staticLeft &&
+          box.top - needMargin >= m.staticTop &&
+          box.left + box.width + needMargin <= m.staticLeft + m.fixedW &&
+          box.top + box.height + needMargin <= m.staticTop + m.fixedH;
+        if (fitsStatic) {
+          return { left: m.staticLeft, top: m.staticTop, width: m.fixedW, height: m.fixedH };
+        }
+      }
+      const left = Math.floor(box.left + box.width * 0.5 - m.fixedW * 0.5);
+      const top = Math.floor(box.top + box.height * 0.5 - m.fixedH * 0.5);
+      return { left, top, width: m.fixedW, height: m.fixedH };
+    }
+
+    composeDragSpringOntoMorphPose(el, pose) {
+      const sp = this.pillSprings.get(el);
+      if (!sp || !pose || pose.done) return;
+      const dDelta = (sp.scale || 1.0) - 1.0;
+      const dSx = Math.max(0.72, Math.min(1.24, 1.0 + dDelta * 0.55 + (sp.sx || 0) * 0.78));
+      const dSy = Math.max(0.72, Math.min(1.24, 1.0 + dDelta * 0.55 + (sp.sy || 0) * 0.78));
+      const dTx = sp.tx || 0;
+      const dTy = sp.ty || 0;
+      const pb = pose.box;
+      const cx = pb.left + pb.width * 0.5 + dTx;
+      const cy = pb.top + pb.height * 0.5 + dTy;
+      pb.width *= dSx;
+      pb.height *= dSy;
+      pb.left = cx - pb.width * 0.5;
+      pb.top = cy - pb.height * 0.5;
+      pb.borderRadius = Math.min(pb.borderRadius, Math.min(pb.width, pb.height) * 0.5);
+
+      const d = pose.dom;
+      d.tx += dTx;
+      d.ty += dTy;
+      d.scaleX *= dSx;
+      d.scaleY *= dSy;
+      d.rCss = pb.borderRadius / Math.max(0.22, Math.min(d.scaleX, d.scaleY));
+
+      const rx = sp.rx || 0;
+      const ry = sp.ry || 0;
+      const rz = sp.rz || 0;
+      if (currentSettings.tilt3d && (Math.abs(rx) > 0.04 || Math.abs(ry) > 0.04 || Math.abs(rz) > 0.03)) {
+        d.tilt3d = `perspective(560px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg)`;
+      }
+      pose.clickPulse = sp.pulse || 0;
+      pose.clickX = sp.glowX;
+      pose.clickY = sp.glowY;
+    }
+
+    buildDropletClipPolygon(box, warp) {
+      const halfW = Math.max(8, box.width * 0.5);
+      const halfH = Math.max(8, box.height * 0.5);
+      const r = Math.max(0, Math.min(box.borderRadius || 0, halfW, halfH));
+      const inX = Math.max(0, halfW - r);
+      const inY = Math.max(0, halfH - r);
+      const shearX = warp ? warp[0] : 0;
+      const shearY = warp ? warp[1] : 0;
+      const taperY = warp ? warp[2] : 0;
+      const taperX = warp ? warp[3] : 0;
+      const det = Math.max(0.25, 1 - shearX * shearY);
+
+      // 4 góc bo tròn × 7 điểm = 28 đỉnh mượt khớp chính xác phương trình sdWarpedRoundBox của WebGL2
+      const corners = [
+        { cx: inX, cy: -inY, a0: -Math.PI * 0.5, a1: 0 },
+        { cx: inX, cy: inY, a0: 0, a1: Math.PI * 0.5 },
+        { cx: -inX, cy: inY, a0: Math.PI * 0.5, a1: Math.PI },
+        { cx: -inX, cy: -inY, a0: Math.PI, a1: Math.PI * 1.5 }
+      ];
+      const STEPS = 6;
+      const pts = [];
+      for (let ci = 0; ci < 4; ci++) {
+        const c = corners[ci];
+        for (let si = 0; si <= STEPS; si++) {
+          const ang = c.a0 + (c.a1 - c.a0) * (si / STEPS);
+          const bx = c.cx + Math.cos(ang) * r;
+          const by = c.cy + Math.sin(ang) * r;
+          const u = bx / halfW;
+          const v = by / halfH;
+          const sxTaper = Math.max(0.58, Math.min(1.52, 1 - taperY * Math.max(-1.25, Math.min(1.25, v))));
+          const syTaper = Math.max(0.58, Math.min(1.52, 1 - taperX * Math.max(-1.25, Math.min(1.25, u))));
+          const ax = bx * sxTaper;
+          const ay = by * syTaper;
+          const px = (ax + shearX * ay) / det;
+          const py = (ay + shearY * ax) / det;
+          // Thu gọn nhẹ 1.5% vào trong viền kính để chữ & nút tuyệt đối không lòi ra khỏi giọt nước
+          const pctX = Math.max(0, Math.min(100, (px / halfW) * 49.2 + 50));
+          const pctY = Math.max(0, Math.min(100, (py / halfH) * 49.2 + 50));
+          pts.push(`${pctX.toFixed(1)}% ${pctY.toFixed(1)}%`);
+        }
+      }
+      return `polygon(${pts.join(',')})`;
+    }
+
+    applyLiquidOpenMorphToDom(m, el, restRect, pose, isBlurMode) {
+      const d = pose.dom;
+      const c = pose.content;
+      const orig = `${(restRect.width * 0.5).toFixed(1)}px ${(restRect.height * 0.5).toFixed(1)}px`;
+      const tiltStr = d.tilt3d ? ` ${d.tilt3d}` : '';
+      const skewStr = (isBlurMode && (Math.abs(d.shearX) > 0.004 || Math.abs(d.shearY) > 0.004))
+        ? ` skew(${(d.shearX * 26).toFixed(2)}deg, ${(d.shearY * 14).toFixed(2)}deg)`
+        : '';
+      const tr = `translate3d(${d.tx.toFixed(2)}px, ${d.ty.toFixed(2)}px, 0)${tiltStr}${skewStr} scale(${d.scaleX.toFixed(4)}, ${d.scaleY.toFixed(4)})`;
+      el.classList.add('yt-lg-morph-open-active');
+      this.setPopupTransform(el, tr, orig);
+      el.style.setProperty('--yt-lg-morph-r', `${d.rCss.toFixed(2)}px`);
+
+      // Phủ mặt nạ cắt (mask polygon) với mức ưu tiên !important (đè lên clip-path: inset(0 round 20px) !important của CSS)
+      // suốt cả pha giọt nước warp lẫn pha bo tròn lớn (p < 0.72) để chữ/nút tuyệt đối không lộ ra khỏi mép kính!
+      if (!isBlurMode && (pose.warp || pose.p < 0.72)) {
+        el.style.setProperty('clip-path', this.buildDropletClipPolygon(pose.box, pose.warp), 'important');
+      } else if (el.style.getPropertyValue('clip-path')) {
+        el.style.removeProperty('clip-path');
+      }
+
+      const filterStr = (c.opacity > 0.01 && c.blur >= 0.4) ? `blur(${c.blur.toFixed(1)}px)` : '';
+      const blurChanged = filterStr !== m.lastBlurStr;
+      m.lastBlurStr = filterStr;
+
+      if (!isBlurMode) {
+        // Liquid / Clear mode: glass is rendered on WebGL canvas behind el, so applying opacity & blur directly on el
+        // NEVER touches .ytp-panel's nested compositor layer (zero Blink blanking!) and affects ONLY text & icons!
+        el.style.opacity = c.opacity < 0.996 ? c.opacity.toFixed(3) : '1';
+        if (blurChanged) el.style.filter = filterStr;
+      } else {
+        // Standard Blur mode: keep outer backdrop-filter at opacity 1 and fade/blur direct children cleanly
+        el.style.opacity = '1';
+        el.style.filter = '';
+        const kids = el.children;
+        for (let i = 0; i < kids.length; i++) {
+          const ch = kids[i];
+          if (!ch || ch.nodeType !== 1 || ch.hidden) continue;
+          const isNewKid = !m.touchedChildren.has(ch);
+          if (isNewKid) m.touchedChildren.add(ch);
+          ch.style.opacity = c.opacity < 0.996 ? c.opacity.toFixed(3) : '';
+          if (blurChanged || isNewKid) ch.style.filter = filterStr;
+        }
+      }
+      if (!filterStr && !m.filterCleared && c.opacity > 0.5) {
+        m.filterCleared = true;
+      }
+    }
+
     renderPopups(popups, video, videoRect, dpr, isPlaying, videoChanged, hasRvfc, pillsViewport = []) {
       const { settingsEl, contextEl } = popups || {};
       this.activeContextEl = contextEl || null;
@@ -3288,11 +4457,12 @@
       // 1. Settings menu Liquid Glass (Non-linear iOS 27 spring: fluid pour-out open, fast vacuum suck-in close, 3D bend/tilt!)
       let reopenState = null;
       if (settingsEl && this.closingSettings) {
-        // User spammed Settings open mid-close — preserve exact live (u, vel) for true non-linear reversal!
+        // User spammed Settings open mid-close — preserve exact live (u, vel, lastBox) for true non-linear iOS reversal!
         const cs = this.closingSettings;
         reopenState = {
           u: Math.max(0.02, Math.min(1.05, cs.u)),
-          vel: Math.max(cs.vel * 0.4, -2.0) + 5.4
+          vel: Math.max(cs.vel * 0.4, -2.0) + 5.4,
+          lastBox: cs.lastBox ? { ...cs.lastBox } : null
         };
         this.finishSettingsClose(true);
       }
@@ -3312,9 +4482,11 @@
         const elapsed = now - cs.startMs;
 
         // Accelerating anticipate-and-slam suction gravity (matches dense-apex -> explosive-plunge keyframe chart!)
-        // Zero braking as u -> 0 so it hits the Settings button at PEAK impact velocity!
-        const acc = -60 - 72 * Math.max(0, 1.08 - cs.u);
-        cs.vel = Math.max(-18.0, cs.vel + acc * dt);
+        // Khi ngắt giữa chừng lúc đang mở: lực hút cực nhạy (-128) kéo thẳng hộp chạy lẹ về nút Cài đặt kiểu iOS!
+        const acc = cs.interruptedOpen
+          ? (-128 - 90 * Math.max(0, 1.0 - cs.u))
+          : (-60 - 72 * Math.max(0, 1.08 - cs.u));
+        cs.vel = Math.max(-22.0, cs.vel + acc * dt);
         cs.u += cs.vel * dt;
 
         if (!el || !el.isConnected || cs.u <= 0.015 || elapsed > 520) {
@@ -3361,7 +4533,58 @@
               this.markDirty(56);
             }
 
-            const pose = this.computeSettingsLiquidMorphPose(cs.u, r, anchorInfo.pill, anchorInfo.gearCx, baseRadius, cs.vel, true);
+            let pose;
+            if (cs.interruptedOpen && cs.fromBox) {
+              // Ngắt ngang kiểu vuốt về màn hình chính iPhone: bay thẳng trực tiếp từ đúng khung hình đang mở dở (fromBox)
+              // thu gọn lẹ về tâm nút Cài đặt với độ khớp 0.00px ở khung đầu tiên — không chạy cố morph mở, không nhảy khung!
+              const fb = cs.fromBox;
+              const frac = Math.max(0, Math.min(1, cs.u / Math.max(0.08, cs.startU || 1)));
+              const gearBtn = this.chromeControls && this.chromeControls.querySelector('.ytp-settings-button');
+              const gr = gearBtn && isElementVisible(gearBtn) ? gearBtn.getBoundingClientRect() : null;
+              const gearSize = Math.max(36, Math.min(54, gr && gr.height > 16 ? gr.height : anchorInfo.pill.height));
+              const gearCx = gr && gr.width > 8 ? (gr.left + gr.width * 0.5) : anchorInfo.gearCx;
+              const gearCy = gr && gr.height > 8 ? (gr.top + gr.height * 0.5) : (anchorInfo.pill.top + anchorInfo.pill.height * 0.5);
+              const gearR = gearSize * 0.5;
+              const fbCx = fb.left + fb.width * 0.5;
+              const fbCy = fb.top + fb.height * 0.5;
+              const curW = gearSize + (fb.width - gearSize) * frac;
+              const curH = gearSize + (fb.height - gearSize) * frac;
+              const curCx = gearCx + (fbCx - gearCx) * frac;
+              const curCy = gearCy + (fbCy - gearCy) * frac;
+              const curR = gearR + (fb.borderRadius - gearR) * Math.pow(frac, 0.72);
+              const domOpacity = Math.max(0, Math.min(1, (fb.opacity != null ? fb.opacity : 1) * Math.pow(frac, 0.55)));
+              const rx = Math.max(-28, Math.min(28, -22 * Math.sin(frac * Math.PI)));
+              pose = {
+                box: {
+                  left: curCx - curW * 0.5,
+                  top: curCy - curH * 0.5,
+                  width: curW,
+                  height: curH,
+                  borderRadius: curR,
+                  k: frac < 0.28 ? (1 - frac / 0.28) * 14 : 0
+                },
+                dom: {
+                  tx: curCx - (r.left + r.width * 0.5),
+                  ty: curCy - (r.top + r.height * 0.5),
+                  scaleX: curW / Math.max(1, r.width),
+                  scaleY: curH / Math.max(1, r.height),
+                  rx,
+                  ry: 0,
+                  rz: 0,
+                  opacity: domOpacity
+                }
+              };
+            } else {
+              pose = this.computeSettingsLiquidMorphPose(cs.u, r, anchorInfo.pill, anchorInfo.gearCx, baseRadius, cs.vel, true);
+            }
+            cs.lastBox = {
+              left: pose.box.left,
+              top: pose.box.top,
+              width: pose.box.width,
+              height: pose.box.height,
+              borderRadius: pose.box.borderRadius,
+              opacity: pose.dom.opacity
+            };
             const has3d = Boolean(currentSettings.tilt3d) && (Math.abs(pose.dom.rx) > 0.04 || Math.abs(pose.dom.ry) > 0.04 || Math.abs(pose.dom.rz) > 0.03);
             const tiltScale = pose.box.k > 0.5 ? Math.min(1, Math.max(0, (cs.u - 0.25) / 0.5)) : 1.0;
             const tilt3d = has3d && tiltScale > 0.02
@@ -3477,8 +4700,12 @@
           }
         }
       } else if (!settingsEl) {
+        if (this.settingsLiquidMorph) {
+          this.cleanupLiquidOpenMorph(this.settingsLiquidMorph);
+          this.settingsLiquidMorph = null;
+        }
         if (this.popupCanvas) {
-          this.popupCanvas.classList.remove('yt-lg-visible');
+          this.popupCanvas.classList.remove('yt-lg-visible', 'yt-lg-morphing');
           this.popupCanvas.style.transform = '';
           this.popupCanvas.style.opacity = '';
         }
@@ -3488,7 +4715,6 @@
         this.subPanelExpandedH = 0;
         this.mainPanelLayoutActive = false;
         this.mainPanelExpandedH = 0;
-        this.settingsLiquidMorph = null;
         this.resetPopupMorph();
       } else {
         this.lastSettingsEl = settingsEl;
@@ -3506,137 +4732,175 @@
         }
         const r = settingsEl.getBoundingClientRect();
         if (r.width >= 16 && r.height >= 16) {
-          // Trigger Liquid Morph pour-out emergence out of the Settings button (non-linear if reopened mid-close!)
+          // Trigger Video-accurate iOS 26 Liquid Glass Open Morph right out of the Settings gear circle!
           if (!this.wasSettingsOpen) {
             this.wasSettingsOpen = true;
+            playPopupOpenSfx();
             this.resetPopupMorph();
+            if (this.settingsLiquidMorph) {
+              this.cleanupLiquidOpenMorph(this.settingsLiquidMorph);
+            }
+            this.pillSprings.delete(settingsEl);
+            let startRect;
             if (anchorInfo) {
-              this.settingsLiquidMorph = {
-                u: reopenState ? reopenState.u : 0.0,
-                vel: reopenState ? reopenState.vel : 5.2,
-                snapped: Boolean(reopenState && reopenState.u >= 0.58),
-                lastMs: performance.now()
+              const gearBtn = this.chromeControls && this.chromeControls.querySelector('.ytp-settings-button');
+              const gr = gearBtn && isElementVisible(gearBtn) ? gearBtn.getBoundingClientRect() : null;
+              const dotSize = Math.max(36, Math.min(54, gr && gr.height > 16 ? gr.height : anchorInfo.pill.height));
+              const dotCx = gr && gr.width > 8 ? (gr.left + gr.width * 0.5) : anchorInfo.gearCx;
+              const dotCy = gr && gr.height > 8 ? (gr.top + gr.height * 0.5) : (anchorInfo.pill.top + anchorInfo.pill.height * 0.5);
+              startRect = {
+                left: dotCx - dotSize * 0.5,
+                top: dotCy - dotSize * 0.5,
+                width: dotSize,
+                height: dotSize
               };
-              this.kickAnchorBarSpring(anchorInfo.pill.el, -28, -0.14, 0.22);
-              this.markDirty(88);
-              changed = true;
-            }
-          }
-
-          // Step active Liquid Morph spring — 100% interactive, non-linear, with 3D bend/tilt & fluid pour-out!
-          let detachedMorphPose = null;
-          let usingMetaballNow = false;
-          if (this.settingsLiquidMorph && anchorInfo) {
-            const m = this.settingsLiquidMorph;
-            const now = performance.now();
-            const dt = Math.min(0.034, Math.max(0.001, (now - m.lastMs) / 1000));
-            m.lastMs = now;
-
-            const acc = 220 * (1.0 - m.u) - 14.5 * m.vel;
-            m.vel += acc * dt;
-            m.u += m.vel * dt;
-
-            if (!m.snapped && m.u >= 0.58) {
-              m.snapped = true;
-              this.kickAnchorBarSpring(anchorInfo.pill.el, 28, 0.18, -0.22);
-            }
-
-            if (Math.abs(1.0 - m.u) < 0.003 && Math.abs(m.vel) < 0.025) {
-              // Settled! Seamlessly hand off to popupCanvas without cancelling any active drag-stretch spring
-              this.settingsLiquidMorph = null;
-              settingsEl.style.opacity = '';
-              if (!this.pillSprings.has(settingsEl)) {
-                this.cancelPopupTransform(settingsEl);
-              }
-              this.resetPopupMorph();
-              this.markDirty(6);
+              this.kickAnchorBarSpring(anchorInfo.pill.el, -24, -0.10, 0.16);
             } else {
-              changed = true;
-              const pose = this.computeSettingsLiquidMorphPose(m.u, r, anchorInfo.pill, anchorInfo.gearCx, baseRadius, m.vel, false);
-              if (pose.box.k > 0.5) {
-                // Fused liquid meniscus phase: compose any live mid-morph grab/drag + 3D bend/tilt directly onto the metaball!
-                usingMetaballNow = true;
-                const dragSp = this.pillSprings.get(settingsEl);
-                let boxLeft = pose.box.left;
-                let boxTop = pose.box.top;
-                let boxW = pose.box.width;
-                let boxH = pose.box.height;
-                let domTx = pose.dom.tx;
-                let domTy = pose.dom.ty;
-                let domSx = pose.dom.scaleX;
-                let domSy = pose.dom.scaleY;
-                const tiltScale = Math.min(1, Math.max(0, (m.u - 0.25) / 0.5));
-                let rx = pose.dom.rx * tiltScale;
-                let ry = pose.dom.ry * tiltScale;
-                let rz = pose.dom.rz * tiltScale;
-                if (dragSp) {
-                  const dDelta = dragSp.scale - 1.0;
-                  const dSx = Math.max(0.72, Math.min(1.18, 1.0 + dDelta * 0.42 + dragSp.sx * 0.42));
-                  const dSy = Math.max(0.72, Math.min(1.18, 1.0 + dDelta * 0.42 + dragSp.sy * 0.42));
-                  const cx = boxLeft + boxW * 0.5 + dragSp.tx;
-                  const cy = boxTop + boxH * 0.5 + dragSp.ty;
-                  boxW *= dSx;
-                  boxH *= dSy;
-                  boxLeft = cx - boxW * 0.5;
-                  boxTop = cy - boxH * 0.5;
-                  domTx += dragSp.tx;
-                  domTy += dragSp.ty;
-                  domSx *= dSx;
-                  domSy *= dSy;
-                  rx += dragSp.rx;
-                  ry += dragSp.ry;
-                  rz += dragSp.rz;
-                }
-                const tilt3d = (currentSettings.tilt3d && (Math.abs(rx) > 0.04 || Math.abs(ry) > 0.04 || Math.abs(rz) > 0.03))
-                  ? `perspective(560px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) rotateZ(${rz.toFixed(2)}deg) `
-                  : '';
-                const orig = `${(r.width * 0.5).toFixed(1)}px ${(r.height * 0.5).toFixed(1)}px`;
-                const tr = `translate3d(${domTx.toFixed(2)}px, ${domTy.toFixed(2)}px, 0) ${tilt3d}scale(${domSx.toFixed(4)}, ${domSy.toFixed(4)})`;
-                this.setPopupTransform(settingsEl, tr, orig);
-                settingsEl.style.opacity = pose.dom.opacity.toFixed(3);
-
-                if (this.popupCanvas) {
-                  this.popupCanvas.classList.remove('yt-lg-visible');
-                  this.popupCanvas.style.transform = '';
-                  this.popupCanvas.style.opacity = '';
-                  this.lastPopupGeometrySig = '';
-                }
-                settingsMorphPartner = {
-                  anchorEl: anchorInfo.pill.el,
-                  left: boxLeft,
-                  top: boxTop,
-                  width: boxW,
-                  height: boxH,
-                  borderRadius: pose.box.borderRadius,
-                  k: pose.box.k
-                };
-              } else {
-                // Detached bounce phase: render through popupCanvas so full drag-stretch, 3D bend/tilt, & cursor glow work live!
-                detachedMorphPose = pose;
-              }
+              const dotSize = 44;
+              startRect = {
+                left: r.right - dotSize - 8,
+                top: r.bottom - dotSize - 6,
+                width: dotSize,
+                height: dotSize
+              };
             }
-          } else if (this.settingsLiquidMorph && !anchorInfo) {
-            this.settingsLiquidMorph = null;
-            settingsEl.style.opacity = '';
+            const hasLiveReopenBox = Boolean(
+              reopenState &&
+              reopenState.lastBox &&
+              reopenState.lastBox.width >= 20 &&
+              reopenState.lastBox.height >= 20
+            );
+            const launchStartRect = hasLiveReopenBox ? reopenState.lastBox : startRect;
+            const reopenOffset = (!hasLiveReopenBox && reopenState)
+              ? Math.min(0.18, Math.max(0, reopenState.u * 0.18))
+              : 0;
+            this.settingsLiquidMorph = this.createLiquidOpenMorph(
+              settingsEl,
+              'settings',
+              launchStartRect,
+              r,
+              'settings',
+              anchorInfo ? anchorInfo.pill.el : null,
+              reopenOffset
+            );
+            if (hasLiveReopenBox && reopenState) {
+              // Rút ngắn nhẹ thời gian bung mở tương ứng với quãng đường còn lại khi spam mở lại giữa chừng
+              this.settingsLiquidMorph.durationSec = Math.max(0.24, 0.42 * (1 - Math.min(0.65, reopenState.u * 0.52)));
+            }
+            this.markDirty(92);
+            changed = true;
           }
 
-          if (!usingMetaballNow && this.ensurePopupCanvas()) {
-            this.popupCanvas.style.opacity = '';
-            settingsEl.style.opacity = detachedMorphPose && detachedMorphPose.dom.opacity < 0.995
-              ? detachedMorphPose.dom.opacity.toFixed(3)
-              : '';
-            const morph = detachedMorphPose
-              ? {
-                  tx: detachedMorphPose.dom.tx,
-                  ty: detachedMorphPose.dom.ty,
-                  sX: detachedMorphPose.dom.scaleX,
-                  sY: detachedMorphPose.dom.scaleY,
-                  rx: detachedMorphPose.dom.rx,
-                  ry: detachedMorphPose.dom.ry,
-                  rz: detachedMorphPose.dom.rz,
-                  active: true
+          const isClearPopup = currentSettings.glassStyle === 'clear';
+          const isBlurPopup = currentSettings.glassStyle === 'blur';
+          let activeOpenPose = null;
+
+          if (this.settingsLiquidMorph) {
+            const m = this.settingsLiquidMorph;
+            const nowMs = performance.now();
+            const elapsedSec = (nowMs - m.startMs) / 1000 + (m.baseOffsetSec || 0);
+            const submenuResized = elapsedSec > 0.28 && (Math.abs(r.width - m.lastRestW) > 14 || Math.abs(r.height - m.lastRestH) > 14);
+            if (submenuResized) {
+              this.cleanupLiquidOpenMorph(m);
+              this.settingsLiquidMorph = null;
+              this.lastPopupGeometrySig = '';
+              this.resetPopupMorph();
+            } else {
+              const pose = this.evaluateLiquidOpenMorph(m, r, baseRadius, nowMs);
+              if (pose.done) {
+                this.cleanupLiquidOpenMorph(m);
+                this.settingsLiquidMorph = null;
+                this.lastPopupGeometrySig = '';
+                this.resetPopupMorph();
+                this.markDirty(6);
+              } else {
+                // Compose any live rubber-band drag-stretch, 3D tilt, & click glow directly onto the blooming droplet!
+                this.composeDragSpringOntoMorphPose(settingsEl, pose);
+                m.lastP = pose.p;
+                m.lastBox = {
+                  left: pose.box.left,
+                  top: pose.box.top,
+                  width: pose.box.width,
+                  height: pose.box.height,
+                  borderRadius: pose.box.borderRadius,
+                  opacity: pose.content ? pose.content.opacity : 1
+                };
+                activeOpenPose = pose;
+                changed = true;
+                if (!m.rebounded && pose.p >= 0.24 && m.anchorEl && m.anchorEl.isConnected) {
+                  m.rebounded = true;
+                  this.kickAnchorBarSpring(m.anchorEl, 20, 0.12, -0.14);
                 }
-              : this.stepPopupMorph(settingsEl, r, this.lastDt);
+                this.applyLiquidOpenMorphToDom(m, settingsEl, r, pose, isBlurPopup);
+              }
+            }
+          }
+
+          const hasPopupCanvas = isBlurPopup ? false : this.ensurePopupCanvas();
+          if (isBlurPopup && this.popupCanvas) {
+            this.popupCanvas.classList.remove('yt-lg-visible', 'yt-lg-morphing');
+          }
+
+          if (activeOpenPose) {
+            if (hasPopupCanvas) {
+              const m = this.settingsLiquidMorph;
+              this.popupCanvas.style.opacity = '';
+              if (activeOpenPose.dom.tilt3d) {
+                this.popupCanvas.style.transformOrigin = 'center center';
+                this.popupCanvas.style.transform = activeOpenPose.dom.tilt3d;
+              } else if (this.popupCanvas.style.transform) {
+                this.popupCanvas.style.transform = '';
+              }
+              const pb = activeOpenPose.box;
+              const bounds = this.computeMorphCanvasBounds(m, pb, activeOpenPose.warpPad, MARGIN_PX);
+              const pLeft = bounds.left;
+              const pTop = bounds.top;
+              const pW = bounds.width;
+              const pH = bounds.height;
+              if (m.lastCanvasLeft !== pLeft || m.lastCanvasTop !== pTop || m.lastCanvasW !== pW || m.lastCanvasH !== pH) {
+                const offsetRefEl = this.popupCanvas.offsetParent || this.playerEl;
+                const offsetRefRect = offsetRefEl.getBoundingClientRect();
+                this.popupCanvas.style.left = `${pLeft - offsetRefRect.left}px`;
+                this.popupCanvas.style.top = `${pTop - offsetRefRect.top}px`;
+                this.popupCanvas.style.width = `${pW}px`;
+                this.popupCanvas.style.height = `${pH}px`;
+                m.lastCanvasLeft = pLeft;
+                m.lastCanvasTop = pTop;
+                m.lastCanvasW = pW;
+                m.lastCanvasH = pH;
+              }
+              this.popupCanvas.classList.add('yt-lg-morphing', 'yt-lg-visible');
+              this.lastPopupGeometrySig = '';
+              if (isClearPopup || this.popupRenderer.updateSource(video, this.videoFrameId)) {
+                this.popupRenderer.resize(pW, pH, dpr, this.getEffectiveBlurDownscale(), isClearPopup);
+                this.popupRenderer.render({
+                  dpr,
+                  canvasRect: { left: pLeft, top: pTop, width: pW, height: pH },
+                  videoRect,
+                  pills: [
+                    {
+                      x: pb.left - pLeft,
+                      y: pb.top - pTop,
+                      width: pb.width,
+                      height: pb.height,
+                      scaleX: 1,
+                      scaleY: 1,
+                      borderRadius: pb.borderRadius,
+                      customRadius: pb.borderRadius,
+                      warp: activeOpenPose.warp,
+                      warpPad: activeOpenPose.warpPad,
+                      clickX: activeOpenPose.clickX,
+                      clickY: activeOpenPose.clickY,
+                      clickPulse: activeOpenPose.clickPulse || 0
+                    }
+                  ],
+                  pointer: this.pointer,
+                  settings: currentSettings
+                });
+              }
+            }
+          } else {
+            const morph = this.stepPopupMorph(settingsEl, r, this.lastDt);
             if (morph && morph.active) changed = true;
 
             const pill = {
@@ -3646,62 +4910,294 @@
               top: r.top,
               width: r.width,
               height: r.height,
-              borderRadius: detachedMorphPose
-                ? detachedMorphPose.box.borderRadius
-                : Math.min(Math.min(r.width, r.height) * 0.5, baseRadius),
+              borderRadius: Math.min(Math.min(r.width, r.height) * 0.5, baseRadius),
               clickPulse: 0
             };
             this.applySpringToPill(pill, morph);
 
-            // Apply identical 3D perspective tilt around canvas center so WebGL glass & DOM text bend 1:1
-            if (pill.tilt3d) {
-              this.popupCanvas.style.transformOrigin = 'center center';
-              this.popupCanvas.style.transform = pill.tilt3d;
-            } else if (this.popupCanvas.style.transform) {
-              this.popupCanvas.style.transform = '';
-            }
-
-            const offsetRefEl = this.popupCanvas.offsetParent || this.playerEl;
-            const offsetRefRect = offsetRefEl.getBoundingClientRect();
-            const pLeft = Math.floor(pill.left - MARGIN_PX);
-            const pTop = Math.floor(pill.top - MARGIN_PX);
-            const pW = Math.ceil(pill.width + MARGIN_PX * 2);
-            const pH = Math.ceil(pill.height + MARGIN_PX * 2);
-
-            const pSig = `${currentSettings.glassStyle}|${Math.round((currentSettings.clearDarkness ?? 0.42) * 100)}|${pLeft},${pTop},${pW},${pH},${Math.round(pill.left * 2)},${Math.round(pill.top * 2)},${Math.round(pill.width * 2)},${Math.round(pill.height * 2)},${Math.round((pill.scaleX || 1) * 1000)},${Math.round((pill.scaleY || 1) * 1000)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
-            const pGeomChanged = pSig !== this.lastPopupGeometrySig;
-            if (pGeomChanged) changed = true;
-
-            const isClearPopup = currentSettings.glassStyle === 'clear';
-            const isBlurPopup = currentSettings.glassStyle === 'blur';
-            if (isBlurPopup) {
-              this.popupCanvas.classList.remove('yt-lg-visible');
-            } else if ((!isClearPopup && ((!hasRvfc && isPlaying) || videoChanged)) || pGeomChanged || this.dirtyFrames > 0) {
-              if (pGeomChanged) {
-                this.popupCanvas.style.left = `${pLeft - offsetRefRect.left}px`;
-                this.popupCanvas.style.top = `${pTop - offsetRefRect.top}px`;
-                this.popupCanvas.style.width = `${pW}px`;
-                this.popupCanvas.style.height = `${pH}px`;
-                this.lastPopupGeometrySig = pSig;
+            if (hasPopupCanvas) {
+              this.popupCanvas.classList.remove('yt-lg-morphing');
+              this.popupCanvas.style.opacity = '';
+              if (pill.tilt3d) {
+                this.popupCanvas.style.transformOrigin = 'center center';
+                this.popupCanvas.style.transform = pill.tilt3d;
+              } else if (this.popupCanvas.style.transform) {
+                this.popupCanvas.style.transform = '';
               }
-              if (isClearPopup || this.popupRenderer.updateSource(video, this.videoFrameId)) {
-                this.popupRenderer.resize(pW, pH, dpr, this.getEffectiveBlurDownscale(), isClearPopup);
-                this.popupRenderer.render({
+
+              const offsetRefEl = this.popupCanvas.offsetParent || this.playerEl;
+              const offsetRefRect = offsetRefEl.getBoundingClientRect();
+              const pLeft = Math.floor(pill.left - MARGIN_PX);
+              const pTop = Math.floor(pill.top - MARGIN_PX);
+              const pW = Math.ceil(pill.width + MARGIN_PX * 2);
+              const pH = Math.ceil(pill.height + MARGIN_PX * 2);
+
+              const pSig = `${currentSettings.glassStyle}|${Math.round((currentSettings.clearDarkness ?? 0.42) * 100)}|${pLeft},${pTop},${pW},${pH},${Math.round(pill.left * 2)},${Math.round(pill.top * 2)},${Math.round(pill.width * 2)},${Math.round(pill.height * 2)},${Math.round((pill.scaleX || 1) * 1000)},${Math.round((pill.scaleY || 1) * 1000)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
+              const pGeomChanged = pSig !== this.lastPopupGeometrySig;
+              if (pGeomChanged) changed = true;
+
+              if ((!isClearPopup && ((!hasRvfc && isPlaying) || videoChanged)) || pGeomChanged || this.dirtyFrames > 0) {
+                if (pGeomChanged) {
+                  this.popupCanvas.style.left = `${pLeft - offsetRefRect.left}px`;
+                  this.popupCanvas.style.top = `${pTop - offsetRefRect.top}px`;
+                  this.popupCanvas.style.width = `${pW}px`;
+                  this.popupCanvas.style.height = `${pH}px`;
+                  this.lastPopupGeometrySig = pSig;
+                }
+                if (isClearPopup || this.popupRenderer.updateSource(video, this.videoFrameId)) {
+                  this.popupRenderer.resize(pW, pH, dpr, this.getEffectiveBlurDownscale(), isClearPopup);
+                  this.popupRenderer.render({
+                    dpr,
+                    canvasRect: { left: pLeft, top: pTop, width: pW, height: pH },
+                    videoRect,
+                    pills: [
+                      {
+                        x: pill.left - pLeft,
+                        y: pill.top - pTop,
+                        width: pill.width,
+                        height: pill.height,
+                        scaleX: pill.scaleX || 1,
+                        scaleY: pill.scaleY || 1,
+                        borderRadius: pill.borderRadius,
+                        clickX: pill.clickX,
+                        clickY: pill.clickY,
+                        clickPulse: pill.clickPulse || 0
+                      }
+                    ],
+                    pointer: this.pointer,
+                    settings: currentSettings
+                  });
+                }
+              }
+              this.popupCanvas.classList.add('yt-lg-visible');
+            }
+          }
+        }
+      }
+
+      // 2. Right-click Context menu & KiraDan Replies Panel Liquid Glass
+      if (!contextEl) {
+        if (this.contextLiquidMorph) {
+          this.cleanupLiquidOpenMorph(this.contextLiquidMorph);
+          this.contextLiquidMorph = null;
+        }
+        if (this.contextCanvas) {
+          this.contextCanvas.classList.remove('yt-lg-visible', 'yt-lg-morphing');
+          this.contextCanvas.style.transform = '';
+        }
+        this.lastContextGeometrySig = '';
+        this.wasContextOpen = false;
+        this.lastContextEl = null;
+      } else {
+        // Clear any previous-frame transform BEFORE measuring true rest rect r!
+        const prevCtxRec = this.popupAnims.get(contextEl);
+        if (prevCtxRec) prevCtxRec.effect.setKeyframes([]);
+        else if (contextEl.style.transform) contextEl.style.transform = '';
+
+        const r = contextEl.getBoundingClientRect();
+        if (r.width >= 16 && r.height >= 16) {
+          const isRepliesPanel = contextEl.classList.contains('ytdm-replies-panel');
+          const isDanmakuCtx = contextEl.classList.contains('ytdm-ctx-menu');
+
+          // Parse fresh origin metadata (Replies button rect or Right-Click cursor point)
+          let repliesOrigin = null;
+          if (isRepliesPanel) {
+            if (contextEl.dataset && contextEl.dataset.ytdmOriginRect) {
+              try { repliesOrigin = JSON.parse(contextEl.dataset.ytdmOriginRect); } catch (_err) { repliesOrigin = null; }
+            }
+            if ((!repliesOrigin || !Number.isFinite(repliesOrigin.left)) && this.pendingRepliesOriginRect) {
+              repliesOrigin = this.pendingRepliesOriginRect;
+            }
+          }
+          let clickOrigin = this.lastContextClick;
+          if (isDanmakuCtx && contextEl.dataset && contextEl.dataset.ytdmOriginPoint) {
+            try {
+              const parsed = JSON.parse(contextEl.dataset.ytdmOriginPoint);
+              if (parsed && Number.isFinite(parsed.x) && (!clickOrigin || (parsed.ts || 0) >= (clickOrigin.ts || 0) - 250)) {
+                clickOrigin = parsed;
+              }
+            } catch (_err) { /* ignore */ }
+          }
+
+          const latestTriggerTs = isRepliesPanel
+            ? (repliesOrigin && Number(repliesOrigin.ts) ? Number(repliesOrigin.ts) : 0)
+            : (clickOrigin && Number(clickOrigin.ts) ? Number(clickOrigin.ts) : 0);
+          const isFreshOpen =
+            !this.wasContextOpen ||
+            this.lastContextEl !== contextEl ||
+            (latestTriggerTs > 0 && latestTriggerTs > this.lastContextMorphClickTs + 4);
+
+          if (isFreshOpen) {
+            if (this.contextLiquidMorph) {
+              this.cleanupLiquidOpenMorph(this.contextLiquidMorph);
+              this.contextLiquidMorph = null;
+            }
+            this.wasContextOpen = true;
+            this.lastContextEl = contextEl;
+            if (latestTriggerTs > 0) this.lastContextMorphClickTs = latestTriggerTs;
+
+            if (isDanmakuCtx) {
+              playGlassHaptic('open', 1);
+              // Hộp chuột phải vào bình luận KiraDan (.ytdm-ctx-menu): giữ nguyên animation cũ (spring dọc 3D + Hero Flip + cascade nút)
+              const sp = this.getOrCreateSpring(contextEl);
+              sp.pressed = false;
+              sp.popIn = true;
+              sp.scale = 0.84;
+              sp.vel = 2.75;
+              sp.target = 1.0;
+              sp.tx = 0;
+              sp.vtx = 0;
+              sp.targetTx = 0;
+              sp.ty = -36;
+              sp.vty = 185;
+              sp.targetTy = 0;
+              sp.sx = -0.04;
+              sp.vsx = 0.18;
+              sp.targetSx = 0;
+              sp.sy = 0.06;
+              sp.vsy = -0.18;
+              sp.targetSy = 0;
+              sp.rx = 32;
+              sp.vrx = -210;
+              sp.targetRx = 0;
+              sp.ry = 0;
+              sp.vry = 0;
+              sp.targetRy = 0;
+              sp.rz = 0;
+              sp.vrz = 0;
+              sp.targetRz = 0;
+              sp.pulse = 0;
+              sp.targetPulse = 0;
+              this.markDirty(56);
+              changed = true;
+            } else {
+              playPopupOpenSfx();
+              this.pillSprings.delete(contextEl);
+              let startRect;
+              if (isRepliesPanel && repliesOrigin && Number.isFinite(repliesOrigin.left) && repliesOrigin.width >= 10 && repliesOrigin.height >= 10) {
+                // Start right at the exact clicked "[∨ N phản hồi]" glass button pill!
+                startRect = {
+                  left: repliesOrigin.left,
+                  top: repliesOrigin.top,
+                  width: repliesOrigin.width,
+                  height: repliesOrigin.height
+                };
+                this.pendingRepliesOriginRect = null;
+              } else {
+                // Start from a compact circular liquid dot (44x44px) at the exact right-click cursor point!
+                const dotSize = 44;
+                const nowMs = performance.now();
+                const hasRecentClick = Boolean(
+                  clickOrigin &&
+                  Number.isFinite(clickOrigin.x) &&
+                  Number.isFinite(clickOrigin.y) &&
+                  Math.abs(nowMs - (clickOrigin.ts || 0)) < 1500
+                );
+                const rawX = hasRecentClick ? clickOrigin.x : (r.left + dotSize * 0.65);
+                const rawY = hasRecentClick ? clickOrigin.y : (r.top + dotSize * 0.65);
+                const cx = Math.max(r.left - 36, Math.min(r.right + 36, rawX));
+                const cy = Math.max(r.top - 36, Math.min(r.bottom + 36, rawY));
+                startRect = {
+                  left: cx - dotSize * 0.5,
+                  top: cy - dotSize * 0.5,
+                  width: dotSize,
+                  height: dotSize
+                };
+              }
+
+              this.contextLiquidMorph = this.createLiquidOpenMorph(
+                contextEl,
+                isRepliesPanel ? 'replies' : 'context',
+                startRect,
+                r,
+                'context',
+                null,
+                0
+              );
+              this.markDirty(isRepliesPanel ? 105 : 92);
+              changed = true;
+            }
+          }
+
+          const isClearCtx = currentSettings.glassStyle === 'clear';
+          const isBlurCtx = currentSettings.glassStyle === 'blur';
+          let activeCtxPose = null;
+
+          if (this.contextLiquidMorph && this.contextLiquidMorph.el === contextEl) {
+            const m = this.contextLiquidMorph;
+            const pose = this.evaluateLiquidOpenMorph(m, r, baseRadius, performance.now());
+            if (pose.done) {
+              this.cleanupLiquidOpenMorph(m);
+              this.contextLiquidMorph = null;
+              this.lastContextGeometrySig = '';
+              this.markDirty(6);
+            } else {
+              // Compose any live rubber-band drag-stretch, 3D tilt, & click glow directly onto the blooming droplet!
+              this.composeDragSpringOntoMorphPose(contextEl, pose);
+              activeCtxPose = pose;
+              changed = true;
+              this.applyLiquidOpenMorphToDom(m, contextEl, r, pose, isBlurCtx);
+            }
+          }
+
+          const hasCtxCanvas = isBlurCtx ? false : this.ensureContextCanvas(contextEl);
+          if (isBlurCtx && this.contextCanvas) {
+            this.contextCanvas.classList.remove('yt-lg-visible', 'yt-lg-morphing');
+          }
+
+          if (activeCtxPose) {
+            if (hasCtxCanvas) {
+              const m = this.contextLiquidMorph;
+              if (activeCtxPose.dom.tilt3d) {
+                this.contextCanvas.style.transformOrigin = 'center center';
+                this.contextCanvas.style.transform = activeCtxPose.dom.tilt3d;
+              } else if (this.contextCanvas.style.transform) {
+                this.contextCanvas.style.transform = '';
+              }
+              const cs = window.getComputedStyle(contextEl);
+              const ctxZ = Number.parseInt(cs.zIndex, 10);
+              if (Number.isFinite(ctxZ) && ctxZ > 1) {
+                this.contextCanvas.style.zIndex = String(ctxZ - 1);
+              }
+              const cb = activeCtxPose.box;
+              const bounds = this.computeMorphCanvasBounds(m, cb, activeCtxPose.warpPad, MARGIN_PX);
+              const cLeft = bounds.left;
+              const cTop = bounds.top;
+              const cW = bounds.width;
+              const cH = bounds.height;
+              if (m.lastCanvasLeft !== cLeft || m.lastCanvasTop !== cTop || m.lastCanvasW !== cW || m.lastCanvasH !== cH) {
+                this.contextCanvas.style.left = `${cLeft}px`;
+                this.contextCanvas.style.top = `${cTop}px`;
+                this.contextCanvas.style.width = `${cW}px`;
+                this.contextCanvas.style.height = `${cH}px`;
+                m.lastCanvasLeft = cLeft;
+                m.lastCanvasTop = cTop;
+                m.lastCanvasW = cW;
+                m.lastCanvasH = cH;
+              }
+              this.contextCanvas.classList.add('yt-lg-morphing', 'yt-lg-visible');
+              this.lastContextGeometrySig = '';
+              if (isClearCtx || this.contextRenderer.updateSource(video, this.videoFrameId)) {
+                this.contextRenderer.resize(cW, cH, dpr, this.getEffectiveBlurDownscale(), isClearCtx);
+                this.contextRenderer.render({
                   dpr,
-                  canvasRect: { left: pLeft, top: pTop, width: pW, height: pH },
+                  canvasRect: { left: cLeft, top: cTop, width: cW, height: cH },
                   videoRect,
                   pills: [
                     {
-                      x: pill.left - pLeft,
-                      y: pill.top - pTop,
-                      width: pill.width,
-                      height: pill.height,
-                      scaleX: pill.scaleX || 1,
-                      scaleY: pill.scaleY || 1,
-                      borderRadius: pill.borderRadius,
-                      clickX: pill.clickX,
-                      clickY: pill.clickY,
-                      clickPulse: pill.clickPulse || 0
+                      x: cb.left - cLeft,
+                      y: cb.top - cTop,
+                      width: cb.width,
+                      height: cb.height,
+                      scaleX: 1,
+                      scaleY: 1,
+                      borderRadius: cb.borderRadius,
+                      customRadius: cb.borderRadius,
+                      warp: activeCtxPose.warp,
+                      warpPad: activeCtxPose.warpPad,
+                      clickX: activeCtxPose.clickX,
+                      clickY: activeCtxPose.clickY,
+                      clickPulse: activeCtxPose.clickPulse || 0
                     }
                   ],
                   pointer: this.pointer,
@@ -3709,161 +5205,79 @@
                 });
               }
             }
-            // Reveal in lockstep with YouTube's native 0.1s opacity transition AFTER pixels are ready!
-            this.popupCanvas.classList.add('yt-lg-visible');
-          }
-        }
-      }
+          } else {
+            const pill = {
+              el: contextEl,
+              isPopup: true,
+              left: r.left,
+              top: r.top,
+              width: r.width,
+              height: r.height,
+              borderRadius: Math.min(Math.min(r.width, r.height) * 0.5, baseRadius),
+              clickPulse: 0
+            };
+            this.applySpringToPill(pill);
 
-      // 2. Right-click Context menu Liquid Glass (position: fixed right behind body > .ytp-contextmenu!)
-      if (!contextEl) {
-        if (this.contextCanvas) {
-          this.contextCanvas.classList.remove('yt-lg-visible');
-          this.contextCanvas.style.transform = '';
-        }
-        this.lastContextGeometrySig = '';
-        this.wasContextOpen = false;
-      } else if (this.ensureContextCanvas(contextEl)) {
-        const r = contextEl.getBoundingClientRect();
-        if (r.width >= 16 && r.height >= 16) {
-          // Trigger crisp symmetrical top-down 3D vertical pitch launch (rotateX only) when Right-Click context menu opens
-          if (!this.wasContextOpen) {
-            this.wasContextOpen = true;
-            const sp = this.getOrCreateSpring(contextEl);
-            sp.pressed = false;
-            sp.popIn = true;
-            sp.scale = 0.84;
-            sp.vel = 2.75;
-            sp.target = 1.0;
-            sp.tx = 0;
-            sp.vtx = 0;
-            sp.targetTx = 0;
-            // Drop & unfurl downward from the top with elastic bounce
-            sp.ty = -36;
-            sp.vty = 185;
-            sp.targetTy = 0;
-            sp.sx = -0.04;
-            sp.vsx = 0.18;
-            sp.targetSx = 0;
-            sp.sy = 0.06;
-            sp.vsy = -0.18;
-            sp.targetSy = 0;
-            // Pure symmetrical vertical trapezoid pitch (top narrower, bottom swinging forward toward viewer)
-            sp.rx = 32;
-            sp.vrx = -210;
-            sp.targetRx = 0;
-            sp.ry = 0;
-            sp.vry = 0;
-            sp.targetRy = 0;
-            sp.rz = 0;
-            sp.vrz = 0;
-            sp.targetRz = 0;
-            sp.pulse = 0;
-            sp.targetPulse = 0;
-            // Hiệu ứng iOS 27 cho hộp chuột phải gốc của YouTube: từng dòng tùy chọn trượt từ trên xuống kèm tan blur nhanh
-            if (!contextEl.classList.contains('ytdm-ctx-menu') && !contextEl.classList.contains('ytdm-replies-panel')) {
-              const items = contextEl.querySelectorAll('.ytp-menuitem');
-              items.forEach((itemEl, idx) => {
-                if (!itemEl || typeof itemEl.animate !== 'function') return;
-                try {
-                  itemEl.animate(
-                    [
+            if (hasCtxCanvas) {
+              this.contextCanvas.classList.remove('yt-lg-morphing');
+              if (pill.tilt3d) {
+                this.contextCanvas.style.transformOrigin = 'center center';
+                this.contextCanvas.style.transform = pill.tilt3d;
+              } else if (this.contextCanvas.style.transform) {
+                this.contextCanvas.style.transform = '';
+              }
+
+              const cs = window.getComputedStyle(contextEl);
+              const ctxZ = Number.parseInt(cs.zIndex, 10);
+              if (Number.isFinite(ctxZ) && ctxZ > 1) {
+                this.contextCanvas.style.zIndex = String(ctxZ - 1);
+              }
+
+              const cLeft = Math.floor(pill.left - MARGIN_PX);
+              const cTop = Math.floor(pill.top - MARGIN_PX);
+              const cW = Math.ceil(pill.width + MARGIN_PX * 2);
+              const cH = Math.ceil(pill.height + MARGIN_PX * 2);
+
+              const cSig = `${currentSettings.glassStyle}|${Math.round((currentSettings.clearDarkness ?? 0.42) * 100)}|${cLeft},${cTop},${cW},${cH},${Math.round(pill.left * 2)},${Math.round(pill.top * 2)},${Math.round(pill.width * 2)},${Math.round(pill.height * 2)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
+              const cGeomChanged = cSig !== this.lastContextGeometrySig;
+              if (cGeomChanged) changed = true;
+
+              if ((!isClearCtx && ((!hasRvfc && isPlaying) || videoChanged)) || cGeomChanged || this.dirtyFrames > 0) {
+                if (cGeomChanged) {
+                  this.contextCanvas.style.left = `${cLeft}px`;
+                  this.contextCanvas.style.top = `${cTop}px`;
+                  this.contextCanvas.style.width = `${cW}px`;
+                  this.contextCanvas.style.height = `${cH}px`;
+                  this.lastContextGeometrySig = cSig;
+                }
+                if (isClearCtx || this.contextRenderer.updateSource(video, this.videoFrameId)) {
+                  this.contextRenderer.resize(cW, cH, dpr, this.getEffectiveBlurDownscale(), isClearCtx);
+                  this.contextRenderer.render({
+                    dpr,
+                    canvasRect: { left: cLeft, top: cTop, width: cW, height: cH },
+                    videoRect,
+                    pills: [
                       {
-                        opacity: 0,
-                        filter: 'blur(6px)',
-                        transform: 'translate3d(0, -14px, 0) scale(0.96)'
-                      },
-                      {
-                        opacity: 1,
-                        filter: 'blur(0px)',
-                        transform: 'translate3d(0, 0, 0) scale(1)'
+                        x: pill.left - cLeft,
+                        y: pill.top - cTop,
+                        width: pill.width,
+                        height: pill.height,
+                        scaleX: pill.scaleX || 1,
+                        scaleY: pill.scaleY || 1,
+                        borderRadius: pill.borderRadius,
+                        clickX: pill.clickX,
+                        clickY: pill.clickY,
+                        clickPulse: pill.clickPulse || 0
                       }
                     ],
-                    {
-                      duration: 340,
-                      delay: 24 + Math.min(idx, 9) * 26,
-                      easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
-                      fill: 'backwards'
-                    }
-                  );
-                } catch (_) { /* ignore */ }
-              });
-            }
-            this.markDirty(56);
-            changed = true;
-          }
-          const pill = {
-            el: contextEl,
-            isPopup: true,
-            left: r.left,
-            top: r.top,
-            width: r.width,
-            height: r.height,
-            borderRadius: Math.min(Math.min(r.width, r.height) * 0.5, baseRadius),
-            clickPulse: 0
-          };
-          this.applySpringToPill(pill);
-
-          if (pill.tilt3d) {
-            this.contextCanvas.style.transformOrigin = 'center center';
-            this.contextCanvas.style.transform = pill.tilt3d;
-          } else if (this.contextCanvas.style.transform) {
-            this.contextCanvas.style.transform = '';
-          }
-
-          const cs = window.getComputedStyle(contextEl);
-          const ctxZ = Number.parseInt(cs.zIndex, 10);
-          if (Number.isFinite(ctxZ) && ctxZ > 1) {
-            this.contextCanvas.style.zIndex = String(ctxZ - 1);
-          }
-
-          const cLeft = Math.floor(pill.left - MARGIN_PX);
-          const cTop = Math.floor(pill.top - MARGIN_PX);
-          const cW = Math.ceil(pill.width + MARGIN_PX * 2);
-          const cH = Math.ceil(pill.height + MARGIN_PX * 2);
-
-          const cSig = `${currentSettings.glassStyle}|${Math.round((currentSettings.clearDarkness ?? 0.42) * 100)}|${cLeft},${cTop},${cW},${cH},${Math.round(pill.left * 2)},${Math.round(pill.top * 2)},${Math.round(pill.width * 2)},${Math.round(pill.height * 2)},${Math.round(videoRect.left)},${Math.round(videoRect.top)},${dpr}`;
-          const cGeomChanged = cSig !== this.lastContextGeometrySig;
-          if (cGeomChanged) changed = true;
-
-          const isClearCtx = currentSettings.glassStyle === 'clear';
-          const isBlurCtx = currentSettings.glassStyle === 'blur';
-          if (isBlurCtx) {
-            this.contextCanvas.classList.remove('yt-lg-visible');
-          } else if ((!isClearCtx && ((!hasRvfc && isPlaying) || videoChanged)) || cGeomChanged || this.dirtyFrames > 0) {
-            if (cGeomChanged) {
-              this.contextCanvas.style.left = `${cLeft}px`;
-              this.contextCanvas.style.top = `${cTop}px`;
-              this.contextCanvas.style.width = `${cW}px`;
-              this.contextCanvas.style.height = `${cH}px`;
-              this.lastContextGeometrySig = cSig;
-            }
-            if (isClearCtx || this.contextRenderer.updateSource(video, this.videoFrameId)) {
-              this.contextRenderer.resize(cW, cH, dpr, this.getEffectiveBlurDownscale(), isClearCtx);
-              this.contextRenderer.render({
-                dpr,
-                canvasRect: { left: cLeft, top: cTop, width: cW, height: cH },
-                videoRect,
-                pills: [
-                  {
-                    x: pill.left - cLeft,
-                    y: pill.top - cTop,
-                    width: pill.width,
-                    height: pill.height,
-                    scaleX: pill.scaleX || 1,
-                    scaleY: pill.scaleY || 1,
-                    borderRadius: pill.borderRadius,
-                    clickX: pill.clickX,
-                    clickY: pill.clickY,
-                    clickPulse: pill.clickPulse || 0
-                  }
-                ],
-                pointer: this.pointer,
-                settings: currentSettings
-              });
+                    pointer: this.pointer,
+                    settings: currentSettings
+                  });
+                }
+              }
+              this.contextCanvas.classList.add('yt-lg-visible');
             }
           }
-          this.contextCanvas.classList.add('yt-lg-visible');
         }
       }
 
@@ -4025,6 +5439,11 @@
         btnEl.classList.remove(animClass);
         void btnEl.offsetWidth;
         btnEl.classList.add(animClass);
+      }
+      if (this.triggerTimePillSeekEffect && deltaSeconds) {
+        const dir = deltaSeconds >= 0 ? 1 : -1;
+        playGlassHaptic('seek', dir);
+        this.triggerTimePillSeekEffect(dir, 1.18, false, false, '');
       }
     }
 
@@ -4821,6 +6240,7 @@
       sp.reordering = true;
       sp.target = 1.09;
       sp.vel += 2.6;
+      playGlassHaptic('detach', 1);
       sp.targetSx = 0;
       sp.targetSy = 0;
       sp.targetPulse = 1.0;
@@ -5037,6 +6457,7 @@
     finishDetachedDrag(e) {
       const drag = this.detachedDrag;
       if (!drag) return;
+      playGlassHaptic('dock', 1);
       this.detachedDrag = null;
       this.pressedPillEl = null;
       this.suppressClickUntil = performance.now() + 360;
@@ -5162,6 +6583,7 @@
         sp.targetTy = 0;
         sp.targetSx = 0;
         sp.targetSy = 0;
+        sp.targetDiag = 0;
         sp.targetRx = 0;
         sp.targetRy = 0;
         sp.targetRz = 0;
@@ -6153,6 +7575,7 @@
           e.preventDefault();
           e.stopPropagation();
           const next = !currentSettings.pinControlBar;
+          playGlassHaptic('toggle', next ? 1 : -1);
           currentSettings = mergeSettings({ ...currentSettings, pinControlBar: next });
           if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.sync) {
             try {
@@ -6304,6 +7727,7 @@
     beginControlsExit() {
       if (this.disposed || !currentSettings.enabled || this.isBottomPinned()) return;
       if (this.playerEl.classList.contains('unstarted-mode') || this.playerEl.classList.contains('ad-showing')) return;
+      playGlassHaptic('controls-out', -1);
       if (this.controlsVis <= 0.015 && !this.wasControlsHidden) {
         this.controlsVis = 1.0;
       }
@@ -6321,6 +7745,7 @@
 
     /* Non-linear mid-air reversal: keeps EVERY pill's live position & velocity and curves smoothly back home! */
     interruptControlsExit() {
+      playGlassHaptic('controls-in', 1);
       this.controlsExit = null;
       this.wasControlsHidden = false;
       this.controlsDirPending = 'in';
@@ -6332,17 +7757,41 @@
         this.playerEl.classList.remove('yt-lg-controls-entering');
         this.playerEl.style.removeProperty('--yt-lg-exit-opacity');
       }
-      // Flip every active exiting spring target straight back home while preserving its live momentum!
-      for (const sp of this.pillSprings.values()) {
-        if (!sp || sp.pressed || sp.popIn) continue;
+      // Flip every active exiting spring target straight back home while preserving its live momentum
+      // AND re-applying the crisp center-outward stagger delay so hovering back in after 0.2s still waves in per-pill!
+      const pRect = this.playerEl.getBoundingClientRect();
+      const playerCx = pRect.left + pRect.width * 0.5;
+      const hasCenter = Boolean(
+        this.centerContainer &&
+        !this.playerEl.classList.contains('yt-lg-center-hidden') &&
+        (this.pillSprings.has(this.centerPlayBtn) || this.pillSprings.has(this.centerBackBtn) || this.pillSprings.has(this.centerFwdBtn))
+      );
+      const barRanked = [];
+      for (const [el, sp] of this.pillSprings.entries()) {
+        if (!el || !sp || sp.pressed || sp.popIn) continue;
         sp.exiting = false;
         sp.unlock = true;
-        sp.delay = 0;
         sp.target = 1.0;
         sp.targetTx = 0;
         sp.targetTy = 0;
         sp.targetSx = 0;
         sp.targetSy = 0;
+        if (el === this.centerPlayBtn) {
+          sp.delay = 0;
+        } else if (el === this.centerBackBtn) {
+          sp.delay = 0.028;
+        } else if (el === this.centerFwdBtn) {
+          sp.delay = 0.044;
+        } else {
+          const er = el.isConnected ? el.getBoundingClientRect() : null;
+          const dist = er ? Math.abs((er.left + er.width * 0.5) - playerCx) : 9999;
+          barRanked.push({ sp, dist });
+        }
+      }
+      barRanked.sort((a, b) => a.dist - b.dist);
+      const baseDelay = hasCenter ? 0.025 : 0.0;
+      for (let i = 0; i < barRanked.length; i++) {
+        barRanked[i].sp.delay = baseDelay + i * 0.028;
       }
       this.markDirty(60);
     }
@@ -6838,8 +8287,48 @@
       const sp = this.getOrCreateSpring(targetEl);
       sp.shakeStartMs = performance.now();
       sp.shakeDir = dir >= 0 ? 1 : -1;
+      sp.shakeAmp = 1.0;
       if (this.isSleeping) this.wakeFromSleep();
       this.markDirty(40);
+      this.ensureLoop();
+    }
+
+    triggerLayoutEditWave(isOn) {
+      if (this.disposed || !currentSettings.enabled) return;
+      this.wakeFromSleep();
+      playGlassHaptic(isOn ? 'layout-on' : 'layout-off', isOn ? 1 : -1);
+      const pRect = this.playerEl.getBoundingClientRect();
+      let originX = pRect.right - 90;
+      let originY = pRect.bottom - 34;
+
+      if (this.lastLayoutToggleOrigin && (performance.now() - this.lastLayoutToggleOrigin.ts) < 700) {
+        originX = this.lastLayoutToggleOrigin.x;
+        originY = this.lastLayoutToggleOrigin.y;
+      } else {
+        const gear = this.chromeControls && this.chromeControls.querySelector('.ytp-settings-button');
+        if (gear && isElementVisible(gear)) {
+          const gr = gear.getBoundingClientRect();
+          if (gr.width > 4) {
+            originX = gr.left + gr.width * 0.5;
+            originY = gr.top + gr.height * 0.5;
+          }
+        }
+      }
+
+      const maxRadius = Math.max(720, Math.hypot(pRect.width, pRect.height) * 0.94);
+      this.danmakuRipple = {
+        kind: isOn ? 'layout-on' : 'layout-off',
+        x: originX,
+        y: originY,
+        startMs: performance.now(),
+        duration: isOn ? 980 : 1040,
+        maxRadius,
+        hitPills: new Set(),
+        hitIcons: new Set(),
+        icons: isOn ? this.collectShockwaveIcons() : null,
+        tint: isOn ? [0.84, 0.96, 1.0] : [1.0, 0.24, 0.30]
+      };
+      this.markDirty(96);
       this.ensureLoop();
     }
 
@@ -6852,6 +8341,7 @@
           ty: 0, vty: 0, targetTy: 0,
           sx: 0, vsx: 0, targetSx: 0,
           sy: 0, vsy: 0, targetSy: 0,
+          diag: 0, vdiag: 0, targetDiag: 0, diagAngle: 0,
           rx: 0, vrx: 0, targetRx: 0,
           ry: 0, vry: 0, targetRy: 0,
           rz: 0, vrz: 0, targetRz: 0,
@@ -7108,8 +8598,8 @@
           continue;
         }
         // Tight tracking spring while held/detached; playful bouncy spring for iPhone-style layout reflow!
-        const k = sp.detached ? 580 : (sp.pressed ? 520 : (sp.reordering ? 285 : (sp.exiting ? 210 : (sp.popIn ? 275 : (sp.unlock ? 255 : 350)))));
-        const d = sp.detached ? 36.0 : (sp.pressed ? 38.0 : (sp.reordering ? 13.4 : (sp.exiting ? 19.5 : (sp.popIn ? 16.5 : (sp.unlock ? 16.2 : 15.5)))));
+        const k = sp.detached ? 580 : (sp.pressed ? 520 : (sp.reordering ? 285 : (sp.exiting ? 210 : (sp.popIn ? 275 : (sp.unlock ? 390 : 350)))));
+        const d = sp.detached ? 36.0 : (sp.pressed ? 38.0 : (sp.reordering ? 13.4 : (sp.exiting ? 19.5 : (sp.popIn ? 16.5 : (sp.unlock ? 20.4 : 15.5)))));
         const minScale = sp.popIn ? 0.68 : 0.76;
         const maxScale = (sp.unlock || sp.exiting || sp.reordering || sp.detached) ? 1.55 : 1.22;
         const isLayoutPull = Boolean(sp.pressed && sp.layoutDraggable);
@@ -7131,6 +8621,9 @@
 
         sp.vsy += (-k * (sp.sy - sp.targetSy) - d * sp.vsy) * dt;
         sp.sy = Math.max(-0.22, Math.min(0.26, sp.sy + sp.vsy * dt));
+
+        sp.vdiag += (-k * ((sp.diag || 0) - (sp.targetDiag || 0)) - d * (sp.vdiag || 0)) * dt;
+        sp.diag = Math.max(-0.18, Math.min(0.28, (sp.diag || 0) + sp.vdiag * dt));
 
         if (sp.detached) {
           const kTiltDecay = Math.exp(-14 * dt);
@@ -7179,6 +8672,8 @@
           Math.abs(sp.vsx) < 0.003 &&
           Math.abs(sp.sy) < 0.0007 &&
           Math.abs(sp.vsy) < 0.003 &&
+          Math.abs(sp.diag || 0) < 0.0007 &&
+          Math.abs(sp.vdiag || 0) < 0.003 &&
           Math.abs(sp.rx) < 0.04 &&
           Math.abs(sp.vrx) < 0.25 &&
           Math.abs(sp.ry) < 0.04 &&
@@ -7242,13 +8737,15 @@
         if (sp.shakeStartMs > 0) {
           const sAge = (performance.now() - sp.shakeStartMs) / 460;
           if (sAge >= 0 && sAge < 1) {
+            const amp = sp.shakeAmp != null ? sp.shakeAmp : 1.0;
             const decay = Math.pow(1 - sAge, 1.35);
             const wave = Math.sin(sAge * Math.PI * 6) * (sp.shakeDir || 1);
-            spTx += 11.5 * wave * decay;
-            spSx *= 1.0 + 0.055 * Math.abs(wave) * decay;
-            spSy *= 1.0 - 0.028 * Math.abs(wave) * decay;
+            spTx += 11.5 * amp * wave * decay;
+            spSx *= 1.0 + 0.055 * amp * Math.abs(wave) * decay;
+            spSy *= 1.0 - 0.028 * amp * Math.abs(wave) * decay;
           } else {
             sp.shakeStartMs = 0;
+            sp.shakeAmp = 1.0;
           }
         }
         pill.clickX = sp.glowX;
@@ -7297,9 +8794,23 @@
       pill.tilt3d = tilt3d;
 
       const orig = `${origX.toFixed(1)}px ${origY.toFixed(1)}px`;
-      const tr = has3d
-        ? `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) ${tilt3d} scale(${sX.toFixed(4)}, ${sY.toFixed(4)})`
-        : `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${sX.toFixed(4)}, ${sY.toFixed(4)})`;
+      let tr;
+      if (sp && Math.abs(sp.diag || 0) > 0.001) {
+        const sLong = Math.max(0.84, Math.min(1.28, 1.0 + sp.diag));
+        const sShort = Math.max(0.80, Math.min(1.16, 1.0 - sp.diag * 0.54));
+        const ang = sp.diagAngle || 0;
+        const deg = ang * (180 / Math.PI);
+        pill.diagStretch = { cos: Math.cos(ang), sin: Math.sin(ang), sLong, sShort };
+        const diagCss = `rotate(${deg.toFixed(2)}deg) scale(${(sX * sLong).toFixed(4)}, ${(sY * sShort).toFixed(4)}) rotate(${(-deg).toFixed(2)}deg)`;
+        tr = has3d
+          ? `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) ${tilt3d} ${diagCss}`
+          : `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) ${diagCss}`;
+      } else {
+        pill.diagStretch = null;
+        tr = has3d
+          ? `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) ${tilt3d} scale(${sX.toFixed(4)}, ${sY.toFixed(4)})`
+          : `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${sX.toFixed(4)}, ${sY.toFixed(4)})`;
+      }
       // Use zero-lag Web Animation on all animated pills & popups so CSS transitions never lag DOM behind WebGL!
       this.setPopupTransform(el, tr, orig);
     }
@@ -7321,6 +8832,41 @@
       const nx = dist > 1 ? dx / dist : 0;
       const ny = dist > 1 ? dy / dist : -1;
       const att = Math.max(0.45, 1.0 - dist / Math.max(1, this.danmakuRipple.maxRadius * 1.15));
+      const kind = this.danmakuRipple.kind;
+
+      if (kind === 'layout-on') {
+        // Sóng phát sáng trượt loạt lan tỏa từ điểm bật gạt chỉnh sửa bố cục!
+        sp.glowX = cx;
+        sp.glowY = cy;
+        sp.targetGlowX = cx;
+        sp.targetGlowY = cy;
+        sp.pulse = Math.max(sp.pulse, 0.96);
+        sp.targetPulse = 0;
+        sp.vel += 1.25 * att;
+        sp.vty -= 20 * att;
+        pill.el.classList.remove('yt-lg-layout-lock-red', 'yt-lg-layout-glow-wave');
+        void pill.el.offsetWidth;
+        pill.el.classList.add('yt-lg-layout-glow-wave');
+        setTimeout(() => {
+          if (pill.el && pill.el.isConnected) pill.el.classList.remove('yt-lg-layout-glow-wave');
+        }, 560);
+        return;
+      }
+
+      if (kind === 'layout-off') {
+        // Sóng khóa bố cục: fill đỏ nhẹ lan tỏa hàng loạt + lắc elastic 3 lần (nhẹ hơn icon volume)
+        sp.shakeStartMs = performance.now();
+        sp.shakeDir = nx >= 0 ? 1 : -1;
+        sp.shakeAmp = 0.42;
+        pill.el.classList.remove('yt-lg-layout-glow-wave', 'yt-lg-layout-lock-red');
+        void pill.el.offsetWidth;
+        pill.el.classList.add('yt-lg-layout-lock-red');
+        setTimeout(() => {
+          if (pill.el && pill.el.isConnected) pill.el.classList.remove('yt-lg-layout-lock-red');
+        }, 580);
+        return;
+      }
+
       sp.vtx += nx * 135 * att;
       sp.vty += (ny * 55 - 38) * att;
       sp.vel += 1.65 * att;
@@ -7641,6 +9187,7 @@
         !this.playerEl.classList.contains('yt-lg-center-hidden');
       let unlockDelayMap = null;
       if (triggerUnlock && pillsViewport.length > 0) {
+        playGlassHaptic('controls-in', 1);
         unlockDelayMap = new Map();
         const ranked = pillsViewport
           .filter((p) => p.el)
@@ -7649,9 +9196,9 @@
             dist: Math.abs((p.left + p.width * 0.5) - playerCx)
           }))
           .sort((a, b) => a.dist - b.dist);
-        const baseDelay = hasVisibleCenter ? 0.055 : 0.0;
+        const baseDelay = hasVisibleCenter ? 0.025 : 0.0;
         for (let idx = 0; idx < ranked.length; idx++) {
-          unlockDelayMap.set(ranked[idx].el, baseDelay + idx * 0.055);
+          unlockDelayMap.set(ranked[idx].el, baseDelay + idx * 0.028);
         }
       }
 
@@ -7694,15 +9241,15 @@
           sp.popIn = false;
           sp.exiting = false;
           sp.unlock = true;
-          sp.delay = unlockDelayMap ? (unlockDelayMap.get(p.el) || 0) : (Math.abs(relX) * 0.08);
+          sp.delay = unlockDelayMap ? (unlockDelayMap.get(p.el) || 0) : (Math.abs(relX) * 0.04);
           sp.scale = 1.24 + Math.abs(relX) * 0.14;
-          sp.vel = -0.85;
+          sp.vel = -1.25;
           sp.target = 1.0;
           sp.tx = relX * 56;
-          sp.vtx = -sp.tx * 2.2;
+          sp.vtx = -sp.tx * 2.8;
           sp.targetTx = 0;
           sp.ty = 46 + Math.abs(relX) * 24;
-          sp.vty = -sp.ty * 2.5;
+          sp.vty = -sp.ty * 3.1;
           sp.targetTy = 0;
           sp.sx = 0; sp.vsx = 0; sp.targetSx = 0;
           sp.sy = 0; sp.vsy = 0; sp.targetSy = 0;
@@ -7776,15 +9323,15 @@
           sp.popIn = false;
           sp.exiting = false;
           sp.unlock = true;
-          sp.delay = (hasVisibleCenter ? 0.07 : 0.02) + i * 0.06;
+          sp.delay = (hasVisibleCenter ? 0.032 : 0.01) + i * 0.03;
           sp.scale = 1.2;
-          sp.vel = -0.8;
+          sp.vel = -1.15;
           sp.target = 1.0;
           sp.tx = relX * 44;
-          sp.vtx = -sp.tx * 2.2;
+          sp.vtx = -sp.tx * 2.8;
           sp.targetTx = 0;
           sp.ty = -48;
-          sp.vty = -sp.ty * 2.4;
+          sp.vty = -sp.ty * 3.0;
           sp.targetTy = 0;
           sp.sx = 0; sp.vsx = 0; sp.targetSx = 0;
           sp.sy = 0; sp.vsy = 0; sp.targetSy = 0;
@@ -7858,15 +9405,15 @@
             sp.popIn = false;
             sp.exiting = false;
             sp.unlock = true;
-            sp.delay = side === 0 ? 0 : (side < 0 ? 0.055 : 0.085);
+            sp.delay = side === 0 ? 0 : (side < 0 ? 0.028 : 0.044);
             sp.scale = side === 0 ? 1.34 : 1.44;
-            sp.vel = -1.1;
+            sp.vel = -1.45;
             sp.target = 1.0;
             sp.tx = side * 78;
-            sp.vtx = -sp.tx * 2.2;
+            sp.vtx = -sp.tx * 2.8;
             sp.targetTx = 0;
             sp.ty = side === 0 ? 14 : 20;
-            sp.vty = -sp.ty * 2.4;
+            sp.vty = -sp.ty * 3.0;
             sp.targetTy = 0;
             sp.sx = 0; sp.vsx = 0; sp.targetSx = 0;
             sp.sy = 0; sp.vsy = 0; sp.targetSy = 0;
@@ -7942,6 +9489,72 @@
           allPills.push(carried);
         }
       }
+
+      // Collision-Only Liquid Choker (Metaball Smooth Union):
+      // Ở trạng thái tĩnh bình thường các nút cạnh nhau KHÔNG dính; chỉ khi người dùng kéo giãn/di chuyển
+      // làm 2 khối thực sự va chạm (edgeDist <= 3.5px) mới hòa thành 1 khối SDF duy nhất → giảm draw call & siêu mượt!
+      if (allPills.length > 1 && currentSettings.glassStyle !== 'blur') {
+        const consumed = new Set();
+        for (let i = 0; i < allPills.length; i++) {
+          if (consumed.has(i)) continue;
+          const a = allPills[i];
+          if (!a || !a.el || a.morphPartner || a.isCaption) continue;
+          const spA = this.pillSprings.get(a.el);
+          const isMovingA = Boolean(
+            spA && (
+              spA.pressed ||
+              spA.detached ||
+              Math.abs(spA.tx) > 2.0 ||
+              Math.abs(spA.ty) > 2.0 ||
+              Math.abs(spA.sx) > 0.025 ||
+              Math.abs(spA.sy) > 0.025 ||
+              Math.abs(spA.diag || 0) > 0.025
+            )
+          );
+          if (!isMovingA) continue;
+
+          let bestIdx = -1;
+          let bestDist = 3.51;
+          let bestDepth = 0;
+          for (let j = 0; j < allPills.length; j++) {
+            if (j === i || consumed.has(j)) continue;
+            const b = allPills[j];
+            if (!b || b.morphPartner || b.isCaption) continue;
+            const gapX = Math.max(0, Math.max(a.left - (b.left + b.width), b.left - (a.left + a.width)));
+            const gapY = Math.max(0, Math.max(a.top - (b.top + b.height), b.top - (a.top + a.height)));
+            const edgeDist = Math.hypot(gapX, gapY);
+            if (edgeDist < bestDist) {
+              bestDist = edgeDist;
+              bestIdx = j;
+              if (edgeDist <= 0.01) {
+                const ovX = Math.max(0, Math.min(a.left + a.width, b.left + b.width) - Math.max(a.left, b.left));
+                const ovY = Math.max(0, Math.min(a.top + a.height, b.top + b.height) - Math.max(a.top, b.top));
+                bestDepth = Math.min(ovX, ovY);
+              } else {
+                bestDepth = 0;
+              }
+            }
+          }
+          if (bestIdx >= 0) {
+            const b = allPills[bestIdx];
+            const chokerK = Math.max(6.5, Math.min(20, 7.2 + (3.5 - bestDist) * 1.45 + bestDepth * 0.42));
+            a.morphPartner = {
+              left: b.left,
+              top: b.top,
+              width: b.width,
+              height: b.height,
+              borderRadius: b.borderRadius,
+              k: -chokerK
+            };
+            consumed.add(bestIdx);
+          }
+        }
+        if (consumed.size > 0) {
+          for (let i = allPills.length - 1; i >= 0; i--) {
+            if (consumed.has(i)) allPills.splice(i, 1);
+          }
+        }
+      }
       if (allPills.length === 0) {
         this.renderer.clear();
         this.lastGeometrySig = '';
@@ -7987,6 +9600,10 @@
             const p = allPills[i];
             const pAlpha = p.customAlpha != null ? p.customAlpha : (p.isCaption ? 1 : this.controlsVis);
             geomSig += `|${Math.round(p.left * 2)},${Math.round(p.top * 2)},${Math.round(p.width * 2)},${Math.round(p.height * 2)},${Math.round((p.scaleX || 1) * 100)},${Math.round((p.scaleY || 1) * 100)},${Math.round(p.borderRadius * 2)},${Math.round((p.clickPulse || 0) * 100)},${Math.round(pAlpha * 100)}`;
+            if (p.diagStretch) {
+              const ds = p.diagStretch;
+              geomSig += `D${Math.round(ds.cos * 100)},${Math.round(ds.sin * 100)},${Math.round(ds.sLong * 100)},${Math.round(ds.sShort * 100)}`;
+            }
             if (p.morphPartner) {
               const mp = p.morphPartner;
               geomSig += `M${Math.round(mp.left * 2)},${Math.round(mp.top * 2)},${Math.round(mp.width * 2)},${Math.round(mp.height * 2)},${Math.round(mp.borderRadius * 2)},${Math.round((mp.k || 0) * 10)}`;
@@ -8049,7 +9666,12 @@
                 out.clickX = p.clickX;
                 out.clickY = p.clickY;
                 out.clickPulse = p.clickPulse || 0;
-                if (p.morphPartner) {
+                out.diagStretch = p.diagStretch || null;
+                if (p.diagStretch) {
+              const ds = p.diagStretch;
+              geomSig += `D${Math.round(ds.cos * 100)},${Math.round(ds.sin * 100)},${Math.round(ds.sLong * 100)},${Math.round(ds.sShort * 100)}`;
+            }
+            if (p.morphPartner) {
                   const mp = p.morphPartner;
                   let mpOut = out.morphPartner;
                   if (!mpOut) {
@@ -8132,6 +9754,17 @@
       for (const el of Array.from(this.popupAnims.keys())) {
         this.cancelPopupTransform(el);
       }
+      if (this.settingsLiquidMorph) {
+        this.cleanupLiquidOpenMorph(this.settingsLiquidMorph);
+        this.settingsLiquidMorph = null;
+      }
+      if (this.contextLiquidMorph) {
+        this.cleanupLiquidOpenMorph(this.contextLiquidMorph);
+        this.contextLiquidMorph = null;
+      }
+      if (this.onContextClickCapture) {
+        this.playerEl.removeEventListener('contextmenu', this.onContextClickCapture, true);
+      }
       if (this.onContextMenuOpen) {
         this.playerEl.removeEventListener('contextmenu', this.onContextMenuOpen);
       }
@@ -8156,8 +9789,21 @@
       if (this.onPopupWheel) {
         document.removeEventListener('wheel', this.onPopupWheel, { capture: true });
       }
+      this.heldPlayKey = null;
+      this.heldMuteKey = null;
+      this.heldSeekKey = null;
+      if (this.seekPulseReleaseTimer) {
+        clearTimeout(this.seekPulseReleaseTimer);
+        this.seekPulseReleaseTimer = 0;
+      }
       if (this.onMuteKeyDown) {
         document.removeEventListener('keydown', this.onMuteKeyDown, true);
+      }
+      if (this.onPlaySpaceKeyUp) {
+        document.removeEventListener('keyup', this.onPlaySpaceKeyUp, true);
+      }
+      if (this.releaseAllHeldKeys) {
+        window.removeEventListener('blur', this.releaseAllHeldKeys);
       }
       this.playerEl.classList.remove('yt-lg-active', 'yt-lg-popup-glass', 'yt-lg-caption-glass', 'yt-lg-pinned', 'yt-lg-layout-edit', 'yt-lg-is-reordering', 'yt-lg-center-dragging', 'yt-lg-split-right', 'yt-lg-miniplayer', 'yt-lg-center-mode', 'yt-lg-center-hidden', 'yt-lg-has-captions', 'yt-lg-controls-exiting', 'yt-lg-controls-entering');
       this.playerEl.style.removeProperty('--yt-lg-ui-opacity');

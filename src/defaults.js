@@ -8,19 +8,19 @@
     // Core Liquid Glass WebGL params
     glassStyle: 'liquid',      // 'liquid' (Liquid Glass chuẩn) | 'blur' (Blur chuẩn YouTube) | 'clear' (Trong suốt cho máy yếu)
     clearDarkness: 0.42,       // 0 .. 0.90 (Opacity / darkness of translucent pill in Clear mode)
-    blurRadiusPx: 8,           // 0 .. 40 (Gaussian blur radius in CSS px)
+    blurRadiusPx: 3,           // 0 .. 40 (Gaussian blur radius in CSS px)
     edgeMapStart: 0.9,         // 0 .. 1 (portion of border radius where refraction starts)
     edgeMapMaxPx: 0,           // 0 .. 120 (0 = unlimited opposite-edge raymarch cap)
     refractionStrength: 1.12,  // 0 .. 2.0 (multiplier on q mapping curve)
     edgeCurvePower: 0.25,      // 0.15 .. 1.0 (lens falloff exponent)
 
     // Optical & Material params
-    chromaticAberration: 1.3,  // 0 .. 10 (px RGB dispersion near curved edge)
+    chromaticAberration: 0,    // 0 .. 10 (px RGB dispersion near curved edge)
     specularIntensity: 0,      // 0 .. 1.0 (Fresnel / directional glass bevel highlight)
     tintColor: '#14161c',      // Hex tint color for glass readability
-    tintOpacity: 0.41,         // 0 .. 0.75
+    tintOpacity: 0.52,         // 0 .. 0.75
     saturation: 2.2,           // 0.5 .. 2.2 (Apple-style vibrancy boost)
-    brightness: 0.9,           // 0.6 .. 1.5
+    brightness: 1,             // 0.6 .. 1.5
     shadowOpacity: 0,          // 0 .. 0.8 (soft drop shadow under pills)
 
     // Icon & Timeline Overlay Styling
@@ -32,10 +32,12 @@
     centerSeekSeconds: 10,        // 5 | 10 | 15 | 30 (giây tua cho 2 nút bên cạnh)
     autoBorderRadius: true,       // Follow YouTube pill border-radius automatically
     borderRadiusPx: 40,        // Manual border-radius when autoBorderRadius is false
-    shapePaddingPx: 0,         // -4 .. 6 (fine-tune capsule inset/outset)
-    rightControlsMode: 'grouped', // 'grouped' | 'split'
+    shapePaddingPx: 0.5,       // -4 .. 6 (fine-tune capsule inset/outset)
+    rightControlsMode: 'split', // 'grouped' | 'split'
     pinControlBar: false,      // Keep bottom video control bar pinned & visible even when not hovering
-    tilt3d: true,              // Enable 3D perspective bend/tilt across popup, morph, tooltip, & drag animations
+    tilt3d: false,             // Enable 3D perspective bend/tilt across popup, morph, tooltip, & drag animations
+    hapticSounds: true,        // Subtle Web Audio glass/water micro-haptic sounds for UI interactions
+    hapticVolume: 0.65,        // 0 .. 1.0 (Haptic sound pack volume)
     layoutEdit: false,         // Enable pull-to-detach iPhone-style layout arrangement on player bar
     customLayout: { leftOrder: [], rightOrder: [] }, // Per-profile custom slot ordering for control bar
     subtitleScale: 1.2,        // 0.6 .. 1.8 (custom font scale for Liquid Glass subtitles)
@@ -63,17 +65,17 @@
       values: {
         glassStyle: 'liquid',
         clearDarkness: 0.42,
-        blurRadiusPx: 8,
+        blurRadiusPx: 3,
         edgeMapStart: 0.9,
         edgeMapMaxPx: 0,
         refractionStrength: 1.12,
         edgeCurvePower: 0.25,
-        chromaticAberration: 1.3,
+        chromaticAberration: 0,
         specularIntensity: 0,
         tintColor: '#14161c',
-        tintOpacity: 0.41,
+        tintOpacity: 0.52,
         saturation: 2.2,
-        brightness: 0.9,
+        brightness: 1,
         shadowOpacity: 0,
         iconOpacity: 0.84,
         blendMode: 'plus-lighter',
@@ -81,10 +83,12 @@
         centerSeekSeconds: 10,
         autoBorderRadius: true,
         borderRadiusPx: 40,
-        shapePaddingPx: 0,
-        rightControlsMode: 'grouped',
+        shapePaddingPx: 0.5,
+        rightControlsMode: 'split',
         pinControlBar: false,
-        tilt3d: true,
+        tilt3d: false,
+        hapticSounds: true,
+        hapticVolume: 0.65,
         layoutEdit: false,
         customLayout: { leftOrder: [], rightOrder: [] },
         subtitleScale: 1.2,
@@ -192,6 +196,8 @@
         : DEFAULT_SETTINGS.rightControlsMode,
       pinControlBar: typeof src.pinControlBar === 'boolean' ? src.pinControlBar : DEFAULT_SETTINGS.pinControlBar,
       tilt3d: typeof src.tilt3d === 'boolean' ? src.tilt3d : DEFAULT_SETTINGS.tilt3d,
+      hapticSounds: typeof src.hapticSounds === 'boolean' ? src.hapticSounds : DEFAULT_SETTINGS.hapticSounds,
+      hapticVolume: clamp(src.hapticVolume, 0, 1, DEFAULT_SETTINGS.hapticVolume),
       layoutEdit: typeof src.layoutEdit === 'boolean' ? src.layoutEdit : DEFAULT_SETTINGS.layoutEdit,
       customLayout: sanitizeCustomLayout(src.customLayout),
       subtitleScale: clamp(src.subtitleScale, 0.6, 1.8, DEFAULT_SETTINGS.subtitleScale),

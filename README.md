@@ -11,21 +11,14 @@ Chrome / Chromium extension (Manifest V3) that brings an **iOS 27-inspired real-
 
 ---
 
-## What's New in v2.3 / Có gì mới ở v2.3
+## What's New in v2.4 / Có gì mới ở v2.4
 
-### New Features & Synergy / Tính năng mới & Đồng bộ
-- **True Native CSS Standard Blur (`Blur chuẩn`):** Rebuilt Standard Blur mode to use native CSS `backdrop-filter: blur(...)` — blurs seamlessly even outside the `<video>` frame (thumbnails, sidebar), disables all WebGL video uploads & cursor Fresnel tracking for ultra-low GPU/CPU usage, and cleanly hides YouTube's dark Settings backdrop behind the glass card.
-- **Automatic Liquid Glass → Blur Fallback:** Automatically detects missing WebGL, software GPUs (`SwiftShader`, `llvmpipe`, `Microsoft Basic Render Driver`), or blocked `<video>` texture reads — hiding Liquid Glass controls in the popup and switching smoothly to **Standard Blur**. Automatically restores **Liquid Glass** as soon as hardware acceleration is re-enabled.
-- **iOS 27 Staggered Blur-Slide Right-Click Menu:** YouTube's native video right-click menu items now cascade smoothly downward with fast blur fade-in (`blur(6px) → 0px`).
-- **Deep Synergy with [KiraDan v2.1](https://github.com/AleX10019/kiradan):**
-  - Directional spring push-bounce + 3D yaw lean when sliding into/out of KiraDan's **Translate ›** 5-language submenu.
-  - Vertical elastic expand/contract bounce when translated comment text resizes the context menu.
-  - Real **KiraGlass** pills (Liquid Glass / Blur / Clear) + elastic drag-stretch on KiraDan's pinned **`∨ N replies`** and **Reply** buttons — gently pulling the comment's avatar, name, time, Like, and text along with your drag!
-
-### Performance & Bug Fixes / Tối ưu hiệu năng & Sửa lỗi
-- **Major CPU & GPU Optimization (Zero Visual Loss):** Eliminated per-frame full-document `querySelectorAll` in `getOpenPopups()`, eliminated pinned-timeline chapter layout reflow storms in `syncPinnedTimeline()`, cached `isMiniplayerActive()` & `syncPinnedWatermark()`, added WebGL **Scissored Dirty-Rect Clear**, cached static shader uniforms & Gaussian kernel uploads, and skipped interior ray-box `sqrt` math on ~75% of Liquid Glass pixels (`q == 0`).
-- **Fixed YouTube First Right-Click Chrome Menu Bug:** Intercepts YouTube's sporadic first right-click bug that accidentally popped up Chrome's native menu instead of YouTube's player menu (*second right-click or `Shift + Right-Click` still opens Chrome's menu*).
-- **Fixed Manual Subtitles Losing Bounce on Fast Lines:** Removed false-positive auto-caption detection on manual subtitles and lowered kick debounce (`150ms → 40ms`) so rapid lyrics/dialogue always retain crisp elastic bounce.
+- **iOS 26 Droplet Open Morph & Non-Linear Spam Interruption:** Settings menu, Video Right-Click menu, and [KiraDan](https://github.com/AleX10019/kiradan) Replies Panel bloom smoothly out of a liquid droplet with exact polygon edge masking (zero text bleed) and instant non-linear reversal if closed mid-open.
+- **Full Acoustic Haptic Sound Pack (15 Web Audio Voices + Custom Open SFX):** Tactile glass sounds for every interaction — popup open/close, directional bandpass whoosh when sliding submenus (Settings & Translate), rubber-band snap-back, seek chirps, overscroll thuds, layout lock/unlock chords, detach/dock clicks, and whisper-soft control bar hover breath (toggleable with volume slider in popup).
+- **Full Keyboard Shortcut Feedback:** Holding **`Space` / `K` / `C` / `T` / `F`** physically squeezes & lights up the matching button with elastic rebound on release; **`M`** glows the Volume pill with its 3-bounce shake; **`←/→` / `J/L`** and center **`-10s` / `+10s`** stretch & light up the Time pill directionally while pulsing the center seek buttons.
+- **Boundary-Overflow, 360° Diagonal Circle Stretch & Collision Choker:** Pills only stretch once dragged past their edges; circular buttons stretch diagonally along any pull angle; dragging a control-bar button into a neighbor fuses them via a **Liquid Choker** metaball bridge (while staying crisp and separate at rest).
+- **Layout Edit Waves & Snappier Hover Entry:** Enabling Layout Edit sweeps a bright light wave across all buttons; locking it sweeps a soft red wave with a gentle 3-bounce lock shake. Hover-enter stagger is nearly 2× snappier and stays staggered even on rapid re-hover.
+- **Refined Default Profile:** Updated out-of-the-box defaults (`blurRadiusPx: 3`, `tintOpacity: 0.52`, `rightControlsMode: 'split'`, `tilt3d: false`, `hapticSounds: true`).
 
 ---
 
@@ -46,11 +39,11 @@ Chrome / Chromium extension (Manifest V3) that brings an **iOS 27-inspired real-
 
 ## Quick Usage Guide / Hướng dẫn sử dụng nhanh
 
-1. **Glass Style / Kiểu kính:** Open the **KiraGlass** popup → **Optics / Kính & Khúc xạ** to switch between **Liquid Glass**, **Standard Blur / Blur chuẩn**, and **Clear / Trong suốt** (saved per Profile).
-2. **Volume & 200% Boost / Âm lượng 200%:** Click the **Volume** icon to expand/collapse `0–100%`. **Press & hold `0.5s`** to morph upward into **200% Volume Boost**; click outside or press `Esc` to close.
-3. **Layout Editor / Sắp xếp bố cục:** Enable **Arrange layout / Sắp xếp bố cục** in YouTube's **Settings (`⚙️`)** or the popup's **Layout** tab, then pull strongly (`~400px`) on any capsule to move it.
-4. **Subtitles & Pin / Phụ đề & Ghim thanh:** Resize subtitles inside **`⚙️ → Subtitles/CC`** (*double-click slider to reset*). Click **`📌`** on the control bar to pin controls permanently.
-5. **Tilt 3D & V-Sync:** Toggle **Tilt 3D** and choose **Display V-Sync** or **Video FPS V-Sync** inside **Layout / Bố cục**.
+1. **Glass Style & Haptics / Kiểu kính & Âm thanh:** Open the **KiraGlass** popup to switch between **Liquid Glass**, **Standard Blur**, and **Clear**, or adjust **Haptic Sounds** volume.
+2. **Volume & 200% Boost / Âm lượng 200%:** Click the **Volume** icon for `0–100%`, or **press & hold `0.5s`** to morph upward into **200% Volume Boost**.
+3. **Keyboard Shortcuts / Phím tắt:** Use **`Space` / `K` / `M` / `C` / `T` / `F` / `←` / `→` / `J` / `L`** for full press-and-glow animations on the matching glass buttons.
+4. **Layout Editor / Sắp xếp bố cục:** Toggle **Arrange layout / Sắp xếp bố cục** in YouTube's **Settings (`⚙️`)** or the popup, then pull any capsule to rearrange.
+5. **Subtitles & Pin / Phụ đề & Ghim thanh:** Resize subtitles inside **`⚙️ → Subtitles/CC`**; click **`📌`** on the bar to pin controls permanently.
 
 ---
 

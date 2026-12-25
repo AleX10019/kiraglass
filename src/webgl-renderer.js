@@ -173,6 +173,8 @@ uniform float u_morphRadiusA;
 uniform vec2 u_morphCenterB;
 uniform vec2 u_morphHalfB;
 uniform float u_morphRadiusB;
+uniform float u_warpActive;
+uniform vec4 u_warpParams; // x = shearX, y = shearY, z = taperY, w = taperX
 uniform int u_glassMode; // 0 = Liquid Glass, 1 = Standard Blur, 2 = Clear (Low-end GPU fast path)
 uniform float u_clearDarkness;
 
@@ -192,6 +194,10 @@ float sminPoly(float a, float b, float k) {
 float sdMorphUnion(vec2 fragCanvasPx) {
   float dA = sdRoundBox(fragCanvasPx - u_morphCenterA, u_morphHalfA, u_morphRadiusA);
   float dB = sdRoundBox(fragCanvasPx - u_morphCenterB, u_morphHalfB, u_morphRadiusB);
+  if (u_morphK < -0.5) {
+    // Omnidirectional Liquid Choker / Metaball union (chỉ dính khi kéo va chạm hoặc 2 popup đè nhau -> gộp 2 tầng thành 1!)
+    return sminPoly(dA, dB, -u_morphK);
+  }
   if (u_morphK > 0.5) {
     // Confine liquid meniscus strictly to the colliding contact zone (upper rim & gap),
     // keeping the bottom edge of the control bar 100% flat and undistorted during both open & close!
@@ -205,6 +211,28 @@ float sdMorphUnion(vec2 fragCanvasPx) {
     }
   }
   return min(dA, dB);
+}
+
+// Organic liquid droplet warp (u_warpActive == 1: droplet shear/taper; u_warpActive == 2: exact diagonal oval stretch)
+float sdWarpedRoundBox(vec2 p, vec2 halfSize, float r, vec4 wp) {
+  if (u_warpActive > 1.5) {
+    float c = wp.x;
+    float s = wp.y;
+    vec2 pr = vec2(c * p.x + s * p.y, -s * p.x + c * p.y);
+    pr.x /= max(0.55, wp.z);
+    pr.y /= max(0.55, wp.w);
+    vec2 pUn = vec2(c * pr.x - s * pr.y, s * pr.x + c * pr.y);
+    return sdRoundBox(pUn, halfSize, r);
+  }
+  vec2 qNorm = p / max(halfSize, vec2(1.0));
+  vec2 pW = p;
+  pW.x -= wp.x * p.y;
+  pW.y -= wp.y * p.x;
+  float sxTaper = clamp(1.0 - wp.z * clamp(qNorm.y, -1.25, 1.25), 0.58, 1.52);
+  float syTaper = clamp(1.0 - wp.w * clamp(qNorm.x, -1.25, 1.25), 0.58, 1.52);
+  pW.x /= sxTaper;
+  pW.y /= syTaper;
+  return sdRoundBox(pW, halfSize, r);
 }
 
 // Exact closed-form analytic outward normal for sdRoundBox (zero finite differences!)
@@ -263,6 +291,7 @@ void main() {
   vec2 n = vec2(0.0, 1.0);
   vec2 nBase = vec2(0.0, 1.0);
   bool isMorph = u_morphActive > 0.5;
+  bool isWarp = !isMorph && u_warpActive > 0.5;
 
   if (isMorph) {
     sdf = sdMorphUnion(fragCanvasPx);
@@ -276,6 +305,21 @@ void main() {
     );
     float lg = length(g);
     n = (lg > 1e-4) ? (g / lg) : vec2(0.0, 1.0);
+  } else if (isWarp) {
+    float rawSdf = sdWarpedRoundBox(p, halfSize, r, u_warpParams);
+    float e = max(1.0, 1.25 * u_dpr);
+    // 2-tap forward difference cuts per-pixel SDF evaluations in half vs 4-tap central diff!
+    vec2 g = vec2(
+      sdWarpedRoundBox(p + vec2(e, 0.0), halfSize, r, u_warpParams) - rawSdf,
+      sdWarpedRoundBox(p + vec2(0.0, e), halfSize, r, u_warpParams) - rawSdf
+    );
+    float lg = length(g);
+    float gradLen = max(1e-4, lg / e);
+    sdf = rawSdf / gradLen;
+    n = (lg > 1e-4) ? (g / lg) : vec2(0.0, 1.0);
+    if (u_shadowOpacity > 0.001) {
+      shadowDist = (rawSdf - g.y * (1.5 * u_dpr / e)) / gradLen;
+    }
   } else {
     float sdfBase = sdRoundBox(pBase, baseHalf, r);
     nBase = roundBoxOutwardNormal(pBase, baseHalf, r);
@@ -363,6 +407,10 @@ void main() {
           float blendSpan = max(12.0 * u_dpr, u_morphK);
           float localMinor = mix(minorA, minorB, smoothstep(-blendSpan, blendSpan, dA - dB));
           float maxDelta = localMinor * 1.9;
+          float cappedMaxDelta = (u_edgeMapMaxPx > 0.0) ? min(maxDelta, u_edgeMapMaxPx) : maxDelta;
+          mappedCanvasDomPx = fragCanvasPx - n * (cappedMaxDelta * q);
+        } else if (isWarp) {
+          float maxDelta = min(halfSize.x, halfSize.y) * 1.9;
           float cappedMaxDelta = (u_edgeMapMaxPx > 0.0) ? min(maxDelta, u_edgeMapMaxPx) : maxDelta;
           mappedCanvasDomPx = fragCanvasPx - n * (cappedMaxDelta * q);
         } else {
@@ -728,6 +776,8 @@ void main() {
       morphCenterB: gl.getUniformLocation(composeProgram, 'u_morphCenterB'),
       morphHalfB: gl.getUniformLocation(composeProgram, 'u_morphHalfB'),
       morphRadiusB: gl.getUniformLocation(composeProgram, 'u_morphRadiusB'),
+      warpActive: gl.getUniformLocation(composeProgram, 'u_warpActive'),
+      warpParams: gl.getUniformLocation(composeProgram, 'u_warpParams'),
       glassMode: gl.getUniformLocation(composeProgram, 'u_glassMode'),
       clearDarkness: gl.getUniformLocation(composeProgram, 'u_clearDarkness')
     };
@@ -817,6 +867,13 @@ void main() {
           minY = Math.min(minY, mp.y) - kPad;
           maxX = Math.max(maxX, mp.x + mp.width) + kPad;
           maxY = Math.max(maxY, mp.y + mp.height) + kPad;
+        }
+        if (p.warp) {
+          const wpPad = p.warpPad || 44;
+          minX -= wpPad;
+          minY -= wpPad;
+          maxX += wpPad;
+          maxY += wpPad;
         }
         const x0 = Math.max(0, Math.floor(minX * sx * ds - mX));
         const x1 = Math.min(blurW, Math.ceil(maxX * sx * ds + mX));
@@ -1136,10 +1193,11 @@ void main() {
           x1 = Math.max(x1, (mp.x + mp.width) * sx) + kPad;
           y1 = Math.max(y1, (mp.y + mp.height) * sy) + kPad;
         }
-        const gx0 = Math.max(0, Math.floor(x0 - padPx - 4));
-        const gx1 = Math.min(bufW, Math.ceil(x1 + padPx + 4));
-        const gy0 = Math.max(0, Math.floor(bufH - y1 - padPx - 4));
-        const gy1 = Math.min(bufH, Math.ceil(bufH - y0 + padPx + 4));
+        const extraPad = p.warp ? Math.ceil(Math.max(12, p.warpPad || 44) * effDpr) : padPx;
+        const gx0 = Math.max(0, Math.floor(x0 - extraPad - 4));
+        const gx1 = Math.min(bufW, Math.ceil(x1 + extraPad + 4));
+        const gy0 = Math.max(0, Math.floor(bufH - y1 - extraPad - 4));
+        const gy1 = Math.min(bufH, Math.ceil(bufH - y0 + extraPad + 4));
         if (gx0 < curX0) curX0 = gx0;
         if (gy0 < curY0) curY0 = gy0;
         if (gx1 > curX1) curX1 = gx1;
@@ -1234,6 +1292,7 @@ void main() {
         gl.uniform3f(locC.rippleTint, 0.9, 0.96, 1.0);
       }
 
+      let uploadedPadPx = padPx;
       for (let i = 0; i < pills.length; i++) {
         const pill = pills[i];
         const pillAlpha = Number.isFinite(pill.alpha) ? Math.max(0, Math.min(1, pill.alpha)) : 1.0;
@@ -1242,11 +1301,20 @@ void main() {
         const hPx = pill.height * sy;
         if (wPx < 2 || hPx < 2) continue;
         gl.uniform1f(locC.pillAlpha, pillAlpha);
+        const needPadPx = pill.warp
+          ? Math.ceil(Math.max(12, pill.warpPad || 44) * effDpr)
+          : (pill.diagStretch ? Math.ceil(28 * effDpr) : padPx);
+        if (needPadPx !== uploadedPadPx) {
+          gl.uniform1f(locC.padPx, needPadPx);
+          uploadedPadPx = needPadPx;
+        }
 
         const mp = pill.morphPartner;
         if (mp && mp.width * sx >= 2 && mp.height * sy >= 2) {
-          const kPx = Math.max(0, (mp.k || 0) * effDpr);
-          const padK = kPx * 0.45;
+          gl.uniform1f(locC.warpActive, 0.0);
+          const rawK = Number(mp.k) || 0;
+          const kPx = rawK * effDpr;
+          const padK = Math.abs(kPx) * 0.45;
           const aL = pill.x * sx;
           const aT = pill.y * sy;
           const aW = wPx;
@@ -1288,6 +1356,17 @@ void main() {
         } else {
           gl.uniform1f(locC.morphActive, 0.0);
           gl.uniform1f(locC.morphK, 0.0);
+          const dp = pill.diagStretch;
+          const wp = pill.warp;
+          if (dp && (Math.abs(dp.sLong - 1.0) > 0.001 || Math.abs(dp.sShort - 1.0) > 0.001)) {
+            gl.uniform1f(locC.warpActive, 2.0);
+            gl.uniform4f(locC.warpParams, dp.cos, dp.sin, dp.sLong, dp.sShort);
+          } else if (wp && (Math.abs(wp[0]) > 1e-4 || Math.abs(wp[1]) > 1e-4 || Math.abs(wp[2]) > 1e-4 || Math.abs(wp[3]) > 1e-4)) {
+            gl.uniform1f(locC.warpActive, 1.0);
+            gl.uniform4f(locC.warpParams, wp[0], wp[1], wp[2], wp[3]);
+          } else {
+            gl.uniform1f(locC.warpActive, 0.0);
+          }
 
           const scX = pill.scaleX || 1.0;
           const scY = pill.scaleY || 1.0;
@@ -1321,6 +1400,9 @@ void main() {
         gl.uniform1f(locC.clickPulse, clickPulse);
 
         gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+      if (uploadedPadPx !== padPx) {
+        gl.uniform1f(locC.padPx, padPx);
       }
     }
 
