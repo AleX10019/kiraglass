@@ -2650,6 +2650,7 @@
         this.playerEl.style.setProperty('--yt-lg-sub-scale', String(currentSettings.subtitleScale || 1));
         if (this.canvas && !this.isSleeping) this.canvas.style.display = 'block';
         this.ensurePinButton();
+        this.syncSettingsMenuLabels();
 
         const isMini = this.isMiniplayerActive();
         this.playerEl.classList.toggle('yt-lg-miniplayer', isMini);
@@ -3145,6 +3146,48 @@
       if (!this.playerEl) return;
       const existing = this.playerEl.querySelectorAll('.yt-lg-layout-menuitem, .yt-lg-group-menuitem, .yt-lg-glass-menuitem');
       for (const el of existing) el.remove();
+    }
+
+    /* Immediately re-translate all 3 injected Settings rows (Sắp xếp bố cục / Gom các nút / Glass) on live language change */
+    syncSettingsMenuLabels() {
+      if (!this.playerEl) return;
+      const layoutRow = this.playerEl.querySelector('.yt-lg-layout-menuitem');
+      if (layoutRow) {
+        const lblEl = layoutRow.querySelector('.ytp-menuitem-label');
+        if (lblEl) lblEl.textContent = i18nT('menuLayoutEdit');
+        const resetMini = layoutRow.querySelector('.yt-lg-layout-reset-mini');
+        if (resetMini) {
+          const rTitle = i18nT('menuResetLayout');
+          resetMini.title = rTitle;
+          resetMini.setAttribute('aria-label', rTitle);
+        }
+      }
+      const groupRow = this.playerEl.querySelector('.yt-lg-group-menuitem');
+      if (groupRow) {
+        const gLblEl = groupRow.querySelector('.ytp-menuitem-label');
+        if (gLblEl) gLblEl.textContent = i18nT('menuGroupButtons');
+        const valEl = groupRow.querySelector('.yt-lg-step-value');
+        if (valEl) {
+          const curMode = currentSettings.rightControlsMode === 'split' ? 'split' : 'grouped';
+          valEl.textContent = curMode === 'split' ? i18nT('optRightSplit') : i18nT('optRightGrouped');
+          valEl.dataset.mode = curMode;
+        }
+      }
+      const glassRow = this.playerEl.querySelector('.yt-lg-glass-menuitem');
+      if (glassRow) {
+        const glLblEl = glassRow.querySelector('.ytp-menuitem-label');
+        if (glLblEl) glLblEl.textContent = i18nT('menuGlassStyle');
+        const glValEl = glassRow.querySelector('.yt-lg-step-value');
+        if (glValEl) {
+          const curStyle = ['liquid', 'blur', 'clear'].includes(currentSettings.glassStyle)
+            ? currentSettings.glassStyle
+            : 'liquid';
+          glValEl.textContent = curStyle === 'blur'
+            ? i18nT('menuGlassBlur')
+            : (curStyle === 'clear' ? i18nT('menuGlassClear') : i18nT('menuGlassLiquid'));
+          glValEl.dataset.mode = curStyle;
+        }
+      }
     }
 
     /* Bouncy FLIP split / merge animation when switching rightControlsMode (Gộp 1 thanh <-> Tách theo nhóm) */
@@ -10357,10 +10400,20 @@
     }
   }
 
+  let suppressLangBroadcast = false;
+
   function applySettings(newSettings) {
+    const prevLang = currentSettings.language;
     currentSettings = mergeSettings(newSettings);
     if (!liquidSupportState.supported && currentSettings.glassStyle === 'liquid') {
       currentSettings.glassStyle = 'blur';
+    }
+    if (!suppressLangBroadcast && prevLang && currentSettings.language !== prevLang) {
+      try {
+        window.dispatchEvent(new CustomEvent('yt-kira-lang-sync', {
+          detail: { lang: currentSettings.language, source: 'kiraglass' }
+        }));
+      } catch (_err) { /* ignore */ }
     }
     document.documentElement.classList.toggle(
       'yt-lg-popup-glass',
@@ -10389,6 +10442,20 @@
     chrome.storage.onChanged.addListener((changes, areaName) => {
       if (areaName !== 'sync' || !changes[STORAGE_KEY]) return;
       applySettings(changes[STORAGE_KEY].newValue);
+    });
+
+    // Đồng bộ ngôn ngữ tức thì 2 chiều giữa KiraGlass ↔ KiraDan
+    window.addEventListener('yt-kira-lang-sync', (ev) => {
+      const d = ev && ev.detail;
+      if (!d || d.source === 'kiraglass' || !d.lang) return;
+      if (!['vi', 'en', 'ja', 'zh', 'ko'].includes(d.lang)) return;
+      if (currentSettings.language === d.lang) return;
+      suppressLangBroadcast = true;
+      try {
+        persistSettingsPatch({ language: d.lang });
+      } finally {
+        suppressLangBroadcast = false;
+      }
     });
   } else {
     scanForPlayers();

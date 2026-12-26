@@ -1383,6 +1383,12 @@ html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview) .ytp-toolti
   display: block !important;
 }
 
+.yt-lg-layout-menuitem .ytp-menuitem-label,
+.yt-lg-group-menuitem .ytp-menuitem-label,
+.yt-lg-glass-menuitem .ytp-menuitem-label {
+  white-space: nowrap !important;
+}
+
 .yt-lg-group-menuitem .ytp-menuitem-content,
 .yt-lg-glass-menuitem .ytp-menuitem-content {
   display: flex !important;
