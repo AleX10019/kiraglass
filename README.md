@@ -11,7 +11,13 @@ Chrome / Chromium extension (Manifest V3) that brings an **iOS 27-inspired real-
 
 ---
 
-## What's New in v2.4 / Có gì mới ở v2.4
+## What's New in v2.5 / Có gì mới ở v2.5
+
+- **Quick `< Group buttons >` Stepper in YouTube Settings (`⚙️`):** Switch directly between **`Single bar / Gộp 1 thanh`** and **`Split groups / Tách theo nhóm`** right below *Arrange layout*, with bouncy FLIP split/merge spring animations & haptic SFX (2-way synced with the popup).
+- **Quick `< Glass >` Stepper in YouTube Settings (`⚙️`):** Cycle instantly between **`Liquid` → `Blur (YouTube)` → `Clear / Trong suốt`** directly inside YouTube's Settings menu (automatically skips `Liquid` when WebGL/hardware acceleration is unavailable).
+- **Standard Blur Play Button Symmetry Fix:** Fixed vertical stretching on the docked bottom Play button in **Standard Blur** mode so every control-bar capsule stays a crisp `40px` (`48px` in fullscreen) height.
+
+### Previous Highlights (v2.4)
 
 - **iOS 26 Droplet Open Morph & Non-Linear Spam Interruption:** Settings menu, Video Right-Click menu, and [KiraDan](https://github.com/AleX10019/kiradan) Replies Panel bloom smoothly out of a liquid droplet with exact polygon edge masking (zero text bleed) and instant non-linear reversal if closed mid-open.
 - **Full Acoustic Haptic Sound Pack (15 Web Audio Voices + Custom Open SFX):** Tactile glass sounds for every interaction — popup open/close, directional bandpass whoosh when sliding submenus (Settings & Translate), rubber-band snap-back, seek chirps, overscroll thuds, layout lock/unlock chords, detach/dock clicks, and whisper-soft control bar hover breath (toggleable with volume slider in popup).

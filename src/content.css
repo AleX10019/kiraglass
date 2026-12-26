@@ -304,7 +304,8 @@
 .html5-video-player.yt-lg-active:not(.yt-lg-center-mode) .ytp-right-controls > .ytp-play-button:not([hidden]):not([style*="display: none"]):not([style*="display:none"]) {
   flex: 0 0 auto !important;
   width: 40px !important;
-  height: 100% !important;
+  height: 40px !important;
+  align-self: center !important;
   padding: 0 !important;
   margin-top: 0 !important;
   margin-bottom: 0 !important;
@@ -312,13 +313,14 @@
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  vertical-align: top !important;
+  vertical-align: middle !important;
   line-height: 1 !important;
 }
 
 .html5-video-player.yt-lg-active.ytp-big-mode:not(.yt-lg-center-mode) .ytp-left-controls > .ytp-play-button:not([hidden]):not([style*="display: none"]):not([style*="display:none"]),
 .html5-video-player.yt-lg-active.ytp-big-mode:not(.yt-lg-center-mode) .ytp-right-controls > .ytp-play-button:not([hidden]):not([style*="display: none"]):not([style*="display:none"]) {
   width: 48px !important;
+  height: 48px !important;
 }
 
 .html5-video-player.yt-lg-active:not(.yt-lg-center-mode) .ytp-left-controls > .ytp-play-button > svg,
@@ -1373,6 +1375,85 @@ html .html5-video-player.yt-lg-active .ytp-tooltip:not(.ytp-preview) .ytp-toolti
   pointer-events: none !important;
 }
 
+/* Injected "Gom các nút" & "Glass" (< value >) stepper selectors in YouTube Settings */
+.yt-lg-group-menuitem .ytp-menuitem-icon svg,
+.yt-lg-glass-menuitem .ytp-menuitem-icon svg {
+  width: 20px !important;
+  height: 20px !important;
+  display: block !important;
+}
+
+.yt-lg-group-menuitem .ytp-menuitem-content,
+.yt-lg-glass-menuitem .ytp-menuitem-content {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  padding-right: 10px !important;
+}
+
+.yt-lg-group-stepper {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 2px !important;
+  height: 28px !important;
+  user-select: none !important;
+  flex-shrink: 0 !important;
+}
+
+.yt-lg-step-btn {
+  width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 999px !important;
+  background: transparent !important;
+  color: rgba(255, 255, 255, 0.78) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
+  transition: background-color 0.16s ease, color 0.16s ease, transform 0.16s cubic-bezier(0.22, 1.4, 0.36, 1) !important;
+}
+
+.yt-lg-step-btn:hover {
+  background: rgba(255, 255, 255, 0.16) !important;
+  color: #ffffff !important;
+}
+
+.yt-lg-step-btn:active {
+  transform: scale(0.84) !important;
+}
+
+.yt-lg-step-btn svg {
+  width: 15px !important;
+  height: 15px !important;
+  display: block !important;
+  pointer-events: none !important;
+}
+
+.yt-lg-step-viewport {
+  position: relative !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  min-width: 96px !important;
+  height: 24px !important;
+  padding: 0 4px !important;
+  overflow: hidden !important;
+}
+
+.yt-lg-step-value {
+  display: inline-block !important;
+  color: rgba(255, 255, 255, 0.92) !important;
+  font-family: inherit !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  white-space: nowrap !important;
+  text-align: center !important;
+}
+
 /* Tactile grab cursors while Layout Edit mode is active */
 .html5-video-player.yt-lg-active.yt-lg-layout-edit [data-yt-lg-pill="1"]:not(.ytp-popup):not(.ytp-contextmenu),
 .html5-video-player.yt-lg-active.yt-lg-layout-edit .yt-lg-center-play {
@@ -1909,6 +1990,15 @@ html.yt-lg-native-blur .yt-lg-context-canvas {
 .html5-video-player.yt-lg-active.yt-lg-native-blur .yt-lg-volboost-panel,
 .html5-video-player.yt-lg-active.yt-lg-native-blur .ytdm-toast {
   border-radius: 999px !important;
+}
+
+/* Chống phồng dọc cho mọi nút đơn trên thanh điều khiển ở chế độ Blur chuẩn (luôn tròn đều 40px / 48px) */
+.html5-video-player.yt-lg-active.yt-lg-native-blur .ytp-chrome-controls [data-yt-lg-pill="1"] {
+  height: 40px !important;
+  align-self: center !important;
+}
+.html5-video-player.yt-lg-active.yt-lg-native-blur.ytp-big-mode .ytp-chrome-controls [data-yt-lg-pill="1"] {
+  height: 48px !important;
 }
 
 .html5-video-player.yt-lg-active.yt-lg-native-blur .ytp-caption-window-container .captions-text {

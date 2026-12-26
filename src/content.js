@@ -2599,12 +2599,39 @@
         if (!currentSettings.layoutEdit && this.detachedDrag) {
           this.cancelDetachedDrag();
         }
-        this.playerEl.classList.toggle(
-          'yt-lg-split-right',
-          Boolean(currentSettings.targets.rightControls && currentSettings.rightControlsMode === 'split')
-        );
+        const prevSplit = this.playerEl.classList.contains('yt-lg-split-right');
+        const nextSplit = Boolean(currentSettings.targets.rightControls && currentSettings.rightControlsMode === 'split');
+        const animateSplitTransition = Boolean(this.hasSyncedSplitMode && prevSplit !== nextSplit);
+        let splitBeforeRects = null;
+        let splitBeforeBarRect = null;
+        if (animateSplitTransition && this.chromeControls) {
+          splitBeforeRects = new Map();
+          const rc = this.chromeControls.querySelector('.ytp-right-controls');
+          if (rc) {
+            splitBeforeBarRect = rc.getBoundingClientRect();
+            const cands = [
+              rc,
+              rc.querySelector('.ytp-right-controls-left'),
+              rc.querySelector('.ytp-right-controls-right'),
+              this.chromeControls.querySelector('.ytp-settings-button'),
+              ...Array.from(rc.children)
+            ];
+            for (const el of cands) {
+              if (!el || splitBeforeRects.has(el)) continue;
+              const r = el.getBoundingClientRect();
+              if (r.width >= 8 && r.height >= 8) {
+                splitBeforeRects.set(el, r);
+              }
+            }
+          }
+        }
+        this.hasSyncedSplitMode = true;
+        this.playerEl.classList.toggle('yt-lg-split-right', nextSplit);
         this.syncSplitSettingsButton();
         this.applyCustomLayout(true);
+        if (animateSplitTransition) {
+          this.animateRightControlsModeChange(nextSplit, splitBeforeRects, splitBeforeBarRect);
+        }
         if (this.ensureFlexyObserver) this.ensureFlexyObserver();
         const prevHidden = this.lastAutohide;
         const effectiveHide = this.playerEl.classList.contains('ytp-autohide') && !this.isBottomPinned();
@@ -3116,8 +3143,129 @@
       this.mainPanelLayoutActive = false;
       this.mainPanelExpandedH = 0;
       if (!this.playerEl) return;
-      const existing = this.playerEl.querySelectorAll('.yt-lg-layout-menuitem');
+      const existing = this.playerEl.querySelectorAll('.yt-lg-layout-menuitem, .yt-lg-group-menuitem, .yt-lg-glass-menuitem');
       for (const el of existing) el.remove();
+    }
+
+    /* Bouncy FLIP split / merge animation when switching rightControlsMode (Gộp 1 thanh <-> Tách theo nhóm) */
+    animateRightControlsModeChange(toSplit, beforeRects, beforeBarRect) {
+      if (this.disposed || !this.chromeControls) return;
+      const rc = this.chromeControls.querySelector('.ytp-right-controls');
+      if (!rc) return;
+      this.layoutDirty = true;
+      this.cachedSnapshot = null;
+
+      if (toSplit) {
+        playGlassHaptic('detach', 1);
+        const settingsBtn = this.chromeControls.querySelector('.ytp-settings-button');
+        const settingsRect = settingsBtn ? settingsBtn.getBoundingClientRect() : null;
+        const barAfter = rc.getBoundingClientRect();
+        const midX = (settingsRect && settingsRect.width > 4)
+          ? (settingsRect.left + settingsRect.width * 0.5)
+          : (barAfter.left + barAfter.width * 0.5);
+
+        const targets = [];
+        for (const ch of Array.from(rc.children)) {
+          if (!ch || ch.nodeType !== 1) continue;
+          const r = ch.getBoundingClientRect();
+          if (r.width >= 10 && r.height >= 10) targets.push({ el: ch, rect: r });
+        }
+        if (settingsBtn && settingsBtn.parentElement !== rc && settingsRect && settingsRect.width >= 10) {
+          targets.push({ el: settingsBtn, rect: settingsRect });
+        }
+
+        for (let i = 0; i < targets.length; i++) {
+          const { el, rect } = targets[i];
+          const oldR = beforeRects && beforeRects.get(el);
+          const newCx = rect.left + rect.width * 0.5;
+          const oldCx = oldR
+            ? (oldR.left + oldR.width * 0.5)
+            : (beforeBarRect ? (beforeBarRect.left + beforeBarRect.width * 0.5) : newCx);
+          const sp = this.getOrCreateSpring(el);
+          sp.delay = 0;
+          sp.exiting = false;
+          sp.unlock = false;
+          sp.target = 1.0;
+          sp.targetTx = 0;
+          sp.targetTy = 0;
+          sp.targetSx = 0;
+          sp.targetSy = 0;
+          sp.clickPulse = Math.max(sp.clickPulse || 0, 0.72);
+
+          if (el === settingsBtn) {
+            sp.tx = Math.max(-44, Math.min(44, oldCx - newCx));
+            sp.vtx = 0;
+            sp.scale = 0.84;
+            sp.vScale = 5.6;
+            sp.sx = -0.06;
+            sp.sy = 0.08;
+            sp.vsx = 1.8;
+            sp.vsy = -1.6;
+          } else {
+            const dir = newCx < midX ? -1 : 1;
+            const dx = Math.max(-68, Math.min(68, (oldCx - newCx) * 1.15 - dir * 10));
+            sp.tx = dx;
+            sp.vtx = dir * 245;
+            sp.sx = 0.09;
+            sp.sy = -0.055;
+            sp.vsx = -2.1;
+            sp.vsy = 1.25;
+            sp.scale = 0.96;
+            sp.vScale = 2.4;
+          }
+        }
+      } else {
+        playGlassHaptic('dock', -1);
+        const sp = this.getOrCreateSpring(rc);
+        sp.delay = 0;
+        sp.exiting = false;
+        sp.unlock = false;
+        sp.target = 1.0;
+        sp.targetTx = 0;
+        sp.targetTy = 0;
+        sp.targetSx = 0;
+        sp.targetSy = 0;
+        sp.sx = 0.14;
+        sp.sy = -0.075;
+        sp.vsx = -3.6;
+        sp.vsy = 2.0;
+        sp.scale = 1.03;
+        sp.vScale = -1.9;
+        sp.clickPulse = Math.max(sp.clickPulse || 0, 0.78);
+
+        // Nudge inner button groups together cleanly with elastic convergence!
+        const barAfter = rc.getBoundingClientRect();
+        const midX = barAfter.left + barAfter.width * 0.5;
+        const innerCands = [
+          rc.querySelector('.ytp-right-controls-left'),
+          rc.querySelector('.ytp-right-controls-right'),
+          rc.querySelector('.ytp-settings-button')
+        ];
+        for (const el of innerCands) {
+          if (!el || !el.isConnected) continue;
+          const newR = el.getBoundingClientRect();
+          if (newR.width < 8) continue;
+          const oldR = beforeRects && beforeRects.get(el);
+          const newCx = newR.left + newR.width * 0.5;
+          const dir = newCx < midX ? -1 : 1;
+          const shiftX = oldR
+            ? Math.max(-28, Math.min(28, (oldR.left + oldR.width * 0.5) - newCx))
+            : (dir * 12);
+          this.iconWaves.set(el, {
+            tx: shiftX,
+            vtx: -dir * 165,
+            ty: 0,
+            vty: 0,
+            sc: 0.96,
+            vsc: 1.6,
+            rz: 0,
+            vrz: 0
+          });
+        }
+      }
+
+      this.markDirty(48);
+      this.ensureLoop();
     }
 
     /* Inject native-styled "Sắp xếp bố cục" toggle right into YouTube's Main Settings panel
@@ -3230,8 +3378,17 @@
         });
 
         mainMenu.appendChild(row);
-      } else if (mainMenu.lastElementChild !== row) {
-        mainMenu.appendChild(row);
+      } else {
+        const curGroup = mainMenu.querySelector(':scope > .yt-lg-group-menuitem');
+        const curGlass = mainMenu.querySelector(':scope > .yt-lg-glass-menuitem');
+        const expectedLast = curGlass || curGroup || row;
+        const orderOk =
+          mainMenu.lastElementChild === expectedLast &&
+          (!curGroup || row.nextElementSibling === curGroup) &&
+          (!curGlass || (curGroup ? curGroup.nextElementSibling === curGlass : row.nextElementSibling === curGlass));
+        if (!orderOk) {
+          mainMenu.appendChild(row);
+        }
       }
 
       const isOn = Boolean(currentSettings.layoutEdit);
@@ -3248,6 +3405,227 @@
           resetMini.title = rTitle;
           resetMini.setAttribute('aria-label', rTitle);
         }
+      }
+
+      // Inject "Gom các nút" (< Gộp 1 thanh > <-> < Tách theo nhóm >) stepper selector right below Layout Edit
+      let groupRow = mainMenu.querySelector(':scope > .yt-lg-group-menuitem');
+      if (!groupRow) {
+        groupRow = document.createElement('div');
+        groupRow.className = 'ytp-menuitem yt-lg-group-menuitem';
+        groupRow.setAttribute('role', 'menuitem');
+        groupRow.tabIndex = 0;
+
+        const gIcon = document.createElement('div');
+        gIcon.className = 'ytp-menuitem-icon';
+        gIcon.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<rect x="2.5" y="7.5" width="8" height="9" rx="4.5"/>' +
+          '<rect x="13.5" y="7.5" width="8" height="9" rx="4.5"/>' +
+          '</svg>';
+
+        const gLabel = document.createElement('div');
+        gLabel.className = 'ytp-menuitem-label';
+
+        const gContent = document.createElement('div');
+        gContent.className = 'ytp-menuitem-content';
+
+        const stepper = document.createElement('div');
+        stepper.className = 'yt-lg-group-stepper';
+
+        const prevBtn = document.createElement('button');
+        prevBtn.type = 'button';
+        prevBtn.className = 'yt-lg-step-btn yt-lg-step-prev';
+        prevBtn.setAttribute('aria-label', 'Previous');
+        prevBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<polyline points="15 18 9 12 15 6"/>' +
+          '</svg>';
+
+        const viewport = document.createElement('div');
+        viewport.className = 'yt-lg-step-viewport';
+
+        const valSpan = document.createElement('span');
+        valSpan.className = 'yt-lg-step-value';
+        viewport.appendChild(valSpan);
+
+        const nextBtn = document.createElement('button');
+        nextBtn.type = 'button';
+        nextBtn.className = 'yt-lg-step-btn yt-lg-step-next';
+        nextBtn.setAttribute('aria-label', 'Next');
+        nextBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<polyline points="9 18 15 12 9 6"/>' +
+          '</svg>';
+
+        const stepMode = (dir, e) => {
+          if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+          }
+          const nextMode = currentSettings.rightControlsMode === 'split' ? 'grouped' : 'split';
+          this.lastGroupStepDir = dir;
+          persistSettingsPatch({ rightControlsMode: nextMode });
+        };
+
+        prevBtn.addEventListener('click', (e) => stepMode(-1, e));
+        nextBtn.addEventListener('click', (e) => stepMode(1, e));
+        prevBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+        nextBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+        stepper.append(prevBtn, viewport, nextBtn);
+        gContent.appendChild(stepper);
+        groupRow.append(gIcon, gLabel, gContent);
+
+        groupRow.addEventListener('click', (e) => stepMode(1, e));
+        groupRow.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight') stepMode(1, e);
+          else if (e.key === 'ArrowLeft') stepMode(-1, e);
+        });
+
+        mainMenu.appendChild(groupRow);
+      } else if (row.nextElementSibling !== groupRow) {
+        row.after(groupRow);
+      }
+
+      const curMode = currentSettings.rightControlsMode === 'split' ? 'split' : 'grouped';
+      const gLblEl = groupRow.querySelector('.ytp-menuitem-label');
+      const gLblText = i18nT('menuGroupButtons');
+      if (gLblEl && gLblEl.textContent !== gLblText) gLblEl.textContent = gLblText;
+      const valEl = groupRow.querySelector('.yt-lg-step-value');
+      if (valEl) {
+        const nextText = curMode === 'split' ? i18nT('optRightSplit') : i18nT('optRightGrouped');
+        const prevMode = valEl.dataset.mode;
+        if (valEl.textContent !== nextText) {
+          valEl.textContent = nextText;
+          if (prevMode && prevMode !== curMode && typeof valEl.animate === 'function') {
+            const dir = this.lastGroupStepDir || (curMode === 'split' ? 1 : -1);
+            this.lastGroupStepDir = 0;
+            valEl.animate(
+              [
+                { transform: `translate3d(${dir * 18}px, 0, 0)`, opacity: 0, filter: 'blur(2px)' },
+                { transform: 'translate3d(0px, 0, 0)', opacity: 1, filter: 'blur(0px)' }
+              ],
+              { duration: 220, easing: 'cubic-bezier(0.22, 1.18, 0.36, 1)' }
+            );
+          }
+        }
+        valEl.dataset.mode = curMode;
+      }
+
+      // Inject "Glass" (< Liquid > -> < Blur (YouTube) > -> < Trong suốt >) stepper selector right below "Gom các nút"
+      let glassRow = mainMenu.querySelector(':scope > .yt-lg-glass-menuitem');
+      if (!glassRow) {
+        glassRow = document.createElement('div');
+        glassRow.className = 'ytp-menuitem yt-lg-glass-menuitem';
+        glassRow.setAttribute('role', 'menuitem');
+        glassRow.tabIndex = 0;
+
+        const glIcon = document.createElement('div');
+        glIcon.className = 'ytp-menuitem-icon';
+        glIcon.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<path d="M12 3.2C8.6 7.4 6 10.6 6 14a6 6 0 0 0 12 0c0-3.4-2.6-6.6-6-10.8z"/>' +
+          '<path d="M9.6 14.4a2.6 2.6 0 0 0 2.4 2.2"/>' +
+          '</svg>';
+
+        const glLabel = document.createElement('div');
+        glLabel.className = 'ytp-menuitem-label';
+
+        const glContent = document.createElement('div');
+        glContent.className = 'ytp-menuitem-content';
+
+        const glStepper = document.createElement('div');
+        glStepper.className = 'yt-lg-group-stepper';
+
+        const glPrevBtn = document.createElement('button');
+        glPrevBtn.type = 'button';
+        glPrevBtn.className = 'yt-lg-step-btn yt-lg-step-prev';
+        glPrevBtn.setAttribute('aria-label', 'Previous');
+        glPrevBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<polyline points="15 18 9 12 15 6"/>' +
+          '</svg>';
+
+        const glViewport = document.createElement('div');
+        glViewport.className = 'yt-lg-step-viewport';
+
+        const glValSpan = document.createElement('span');
+        glValSpan.className = 'yt-lg-step-value';
+        glViewport.appendChild(glValSpan);
+
+        const glNextBtn = document.createElement('button');
+        glNextBtn.type = 'button';
+        glNextBtn.className = 'yt-lg-step-btn yt-lg-step-next';
+        glNextBtn.setAttribute('aria-label', 'Next');
+        glNextBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<polyline points="9 18 15 12 9 6"/>' +
+          '</svg>';
+
+        const stepGlass = (dir, e) => {
+          if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+          }
+          const modes = liquidSupportState.supported
+            ? ['liquid', 'blur', 'clear']
+            : ['blur', 'clear'];
+          const curIdx = Math.max(0, modes.indexOf(currentSettings.glassStyle));
+          const nextIdx = (curIdx + dir + modes.length) % modes.length;
+          this.lastGlassStepDir = dir;
+          playGlassHaptic('slide', dir);
+          persistSettingsPatch({ glassStyle: modes[nextIdx] });
+        };
+
+        glPrevBtn.addEventListener('click', (e) => stepGlass(-1, e));
+        glNextBtn.addEventListener('click', (e) => stepGlass(1, e));
+        glPrevBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+        glNextBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+        glStepper.append(glPrevBtn, glViewport, glNextBtn);
+        glContent.appendChild(glStepper);
+        glassRow.append(glIcon, glLabel, glContent);
+
+        glassRow.addEventListener('click', (e) => stepGlass(1, e));
+        glassRow.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight') stepGlass(1, e);
+          else if (e.key === 'ArrowLeft') stepGlass(-1, e);
+        });
+
+        groupRow.after(glassRow);
+      } else if (groupRow.nextElementSibling !== glassRow) {
+        groupRow.after(glassRow);
+      }
+
+      const curGlassStyle = ['liquid', 'blur', 'clear'].includes(currentSettings.glassStyle)
+        ? currentSettings.glassStyle
+        : 'liquid';
+      const glLblEl = glassRow.querySelector('.ytp-menuitem-label');
+      const glLblText = i18nT('menuGlassStyle');
+      if (glLblEl && glLblEl.textContent !== glLblText) glLblEl.textContent = glLblText;
+      const glValEl = glassRow.querySelector('.yt-lg-step-value');
+      if (glValEl) {
+        const nextGlText = curGlassStyle === 'blur'
+          ? i18nT('menuGlassBlur')
+          : (curGlassStyle === 'clear' ? i18nT('menuGlassClear') : i18nT('menuGlassLiquid'));
+        const prevGl = glValEl.dataset.mode;
+        if (glValEl.textContent !== nextGlText) {
+          glValEl.textContent = nextGlText;
+          if (prevGl && prevGl !== curGlassStyle && typeof glValEl.animate === 'function') {
+            const dir = this.lastGlassStepDir || 1;
+            this.lastGlassStepDir = 0;
+            glValEl.animate(
+              [
+                { transform: `translate3d(${dir * 18}px, 0, 0)`, opacity: 0, filter: 'blur(2px)' },
+                { transform: 'translate3d(0px, 0, 0)', opacity: 1, filter: 'blur(0px)' }
+              ],
+              { duration: 220, easing: 'cubic-bezier(0.22, 1.18, 0.36, 1)' }
+            );
+          }
+        }
+        glValEl.dataset.mode = curGlassStyle;
       }
 
       this.fitActiveSettingsPanelHeight(settingsEl, activePanel);
