@@ -57,15 +57,31 @@
   opacity: 1 !important;
 }
 
-/* KiraDan top-left replies popup (.ytp-popup.ytp-contextmenu.ytdm-replies-panel):
+/* KiraDan top-left replies popup & KiraGlass fullscreen centered More Videos modal:
  * strip native YouTube dark box so KiraGlass contextCanvas renders Liquid Glass / Blur / Clear seamlessly */
 .html5-video-player.yt-lg-active .ytp-popup.ytp-contextmenu.ytdm-replies-panel,
-.html5-video-player.yt-lg-active .ytdm-toast {
+.html5-video-player.yt-lg-active .ytp-popup.ytp-contextmenu.yt-lg-more-videos-panel {
   background: transparent !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   border-color: transparent !important;
   box-shadow: none !important;
+}
+
+/* Fullscreen "More Videos" (^) button & Fullscreen Quick Actions pill (Like/Dislike/Share/Ask/...):
+ * strip native YouTube gray backgrounds so KiraGlass renders Liquid Glass / Standard Blur / Clear cleanly */
+.html5-video-player.yt-lg-active.ytp-fullscreen .ytp-fullscreen-grid-expand-button,
+.html5-video-player.yt-lg-active.ytp-fullscreen .ytp-fullscreen-grid-button,
+.html5-video-player.yt-lg-active.ytp-fullscreen .ytp-fullscreen-quick-actions,
+.html5-video-player.yt-lg-active.ytp-fullscreen .ytp-fullscreen-quick-actions > *,
+.html5-video-player.yt-lg-active.ytp-fullscreen .ytp-fullscreen-quick-actions button,
+.html5-video-player.yt-lg-active.ytp-fullscreen .ytp-quick-actions-bar,
+.html5-video-player.yt-lg-active.ytp-fullscreen .ytp-quick-actions-bar button {
+  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 /* While pinned and not hovering (.ytp-autohide), fade out ONLY the timeline so the control bar stays ultra-clean */
@@ -132,7 +148,11 @@
   transition: none !important;
 }
 
-.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-chrome-controls {
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-chrome-controls,
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-fullscreen-quick-actions,
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-quick-actions-bar,
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-fullscreen-grid-expand-button,
+.html5-video-player.yt-lg-active.yt-lg-controls-exiting .ytp-fullscreen-grid-button {
   opacity: calc(var(--yt-lg-ui-opacity, 0.75) * var(--yt-lg-exit-opacity, 1)) !important;
   transition: none !important;
   pointer-events: none !important;
@@ -156,7 +176,11 @@
   pointer-events: none !important;
 }
 
-.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-chrome-controls {
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-chrome-controls,
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-fullscreen-quick-actions,
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-quick-actions-bar,
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-fullscreen-grid-expand-button,
+.html5-video-player.yt-lg-active.yt-lg-controls-entering .ytp-fullscreen-grid-button {
   opacity: calc(var(--yt-lg-ui-opacity, 0.75) * var(--yt-lg-exit-opacity, 1)) !important;
   transition: none !important;
 }
@@ -195,6 +219,48 @@
   mix-blend-mode: screen;
   mix-blend-mode: var(--yt-lg-ui-blend, plus-lighter) !important;
   opacity: var(--yt-lg-ui-opacity, 0.75) !important;
+}
+
+/* Giữ nút Video khác (^) và thanh Tương tác Fullscreen (Like/Dislike/Share/Ask/...) luôn nằm TRÊN .yt-lg-canvas (59)
+   kể cả khi YouTube bọc chúng trong container tổ tiên có stacking context z-index thấp hơn 59! */
+.html5-video-player.yt-lg-active .yt-lg-qa-above,
+.html5-video-player.yt-lg-active .ytp-fullscreen-grid,
+.html5-video-player.yt-lg-active .ytp-fullscreen-quick-actions,
+.html5-video-player.yt-lg-active .ytp-quick-actions-bar,
+.html5-video-player.yt-lg-active .ytp-fullscreen-grid-expand-button,
+.html5-video-player.yt-lg-active .ytp-fullscreen-grid-button {
+  z-index: 60 !important;
+}
+
+.html5-video-player.yt-lg-active .yt-lg-qa-rel {
+  position: relative !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-fullscreen-quick-actions,
+.html5-video-player.yt-lg-active .ytp-quick-actions-bar {
+  mix-blend-mode: screen;
+  mix-blend-mode: var(--yt-lg-ui-blend, plus-lighter) !important;
+  opacity: var(--yt-lg-ui-opacity, 0.75) !important;
+}
+
+/* Loại bỏ hoàn toàn drop-shadow tối mặc định của YouTube trên các icon thanh Tương tác để sắc nét như thanh điều khiển */
+.html5-video-player.yt-lg-active .ytp-fullscreen-quick-actions *,
+.html5-video-player.yt-lg-active .ytp-quick-actions-bar * {
+  filter: none !important;
+  -webkit-filter: none !important;
+  text-shadow: none !important;
+  box-shadow: none !important;
+}
+
+/* Ẩn sạch thanh Tương tác khi buông hover (.ytp-autohide), kể cả khi đang ghim thanh điều khiển;
+   khi KHÔNG ghim thì chạy chung animation zoom-out / zoom-in với thanh điều khiển & nút ^ (Video khác)! */
+.html5-video-player.yt-lg-active.ytp-autohide:not(.yt-lg-controls-exiting) .ytp-fullscreen-quick-actions,
+.html5-video-player.yt-lg-active.ytp-autohide:not(.yt-lg-controls-exiting) .ytp-quick-actions-bar,
+.html5-video-player.yt-lg-active .yt-lg-qa-morphed-hidden {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
+  transition: opacity 0.14s ease !important;
 }
 
 .html5-video-player.yt-lg-active .ytp-right-controls,
@@ -612,9 +678,520 @@
 
 html.yt-lg-popup-glass .ytp-popup.yt-lg-morph-open-active,
 html.yt-lg-popup-glass .ytp-contextmenu.yt-lg-morph-open-active,
-.ytdm-replies-panel.yt-lg-morph-open-active {
+.ytdm-replies-panel.yt-lg-morph-open-active,
+.yt-lg-more-videos-panel.yt-lg-morph-open-active,
+.yt-lg-ext-glass-popup.yt-lg-morph-open-active,
+.html5-video-player.yt-lg-active .ytp-popup.ytp-contextmenu.yt-lg-more-videos-panel.yt-lg-morph-open-active,
+.html5-video-player.yt-lg-active .ytp-popup.ytp-contextmenu.yt-lg-more-videos-panel.yt-lg-mv-closing {
   border-radius: var(--yt-lg-morph-r, 20px) !important;
   overflow: hidden !important;
+}
+
+/* ===== Fullscreen Quick Actions Popups (Overflow ..., Share dialog, Ask Gemini AI) Liquid Glass ===== */
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup {
+  background: transparent !important;
+  background-color: transparent !important;
+  border-radius: 22px !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: none !important;
+  overflow: hidden !important;
+}
+
+/* Giữ menu 3 chấm (...) luôn nằm trên contextCanvas (2204) để chữ & icon không bị che */
+html.yt-lg-popup-glass ytd-popup-container tp-yt-iron-dropdown:not([aria-hidden="true"]) {
+  z-index: 2205 !important;
+}
+html.yt-lg-popup-glass .yt-lg-fs-overflow-menu {
+  position: relative !important;
+  z-index: 2205 !important;
+}
+
+/* Căn đúng chính giữa màn hình cho hộp Chia sẻ (dùng thuộc tính translate độc lập để không đụng transform morph/kéo giãn!) */
+html.yt-lg-popup-glass tp-yt-paper-dialog.yt-lg-fs-share-dialog {
+  position: fixed !important;
+  left: 50% !important;
+  top: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  margin: 0 !important;
+  translate: -50% -50% !important;
+  z-index: 2205 !important;
+}
+
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup tp-yt-paper-listbox,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup ytd-unified-share-panel-renderer,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup ytd-engagement-panel-title-header-renderer,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup ytd-add-to-playlist-renderer,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup ytd-menu-popup-renderer,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup yt-contextual-sheet-layout,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup yt-panel-header-view-model,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup yt-list-view-model,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup yt-list-item-view-model,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup .ytContextualSheetLayoutHost,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup .ytSheetViewModelHost,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup .ytPanelHeaderViewModelHost,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup #header,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup #body,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup #content,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup #contents,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup #playlists,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup #actions,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup .yt-sheet-view-model-wiz,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup yt-sheet-view-model,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup yt-video-description-youchat-section-view-model,
+html.yt-lg-popup-glass .yt-lg-ext-glass-popup ytd-section-list-renderer {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+/* Nút "+ Danh sách phát mới" trong hộp Lưu vào... dạng viên thuốc kính mượt */
+html.yt-lg-popup-glass .yt-lg-fs-overflow-menu button.yt-spec-button-shape-next--tonal,
+html.yt-lg-popup-glass .yt-lg-fs-overflow-menu button.yt-spec-button-shape-next--filled {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  color: rgba(255, 255, 255, 0.96) !important;
+}
+html.yt-lg-popup-glass .yt-lg-fs-overflow-menu button.yt-spec-button-shape-next--tonal:hover,
+html.yt-lg-popup-glass .yt-lg-fs-overflow-menu button.yt-spec-button-shape-next--filled:hover {
+  background: rgba(255, 255, 255, 0.24) !important;
+}
+
+/* Chế độ Standard Blur cho Overflow ..., Share & Ask Gemini AI */
+html.yt-lg-native-blur.yt-lg-popup-glass .yt-lg-ext-glass-popup {
+  background: rgba(22, 22, 26, 0.56) !important;
+  -webkit-backdrop-filter: blur(var(--yt-lg-blur-px, 16px)) saturate(145%) !important;
+  backdrop-filter: blur(var(--yt-lg-blur-px, 16px)) saturate(145%) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 12px 34px rgba(0, 0, 0, 0.44) !important;
+}
+
+/* Khi mở Hỏi Gemini AI trong Fullscreen: GIỮ NGUYÊN VIDEO 100% TOÀN MÀN HÌNH,
+   thả nổi cửa sổ Gemini AI đè mượt bên cạnh phải ngay trong khung video trên lớp kính contextCanvas (2204)! */
+html.yt-lg-fs-ai-overlay ytd-watch-flexy[fullscreen] #full-bleed-container,
+html.yt-lg-fs-ai-overlay ytd-watch-flexy[fullscreen] #player-full-bleed-container,
+html.yt-lg-fs-ai-overlay ytd-watch-flexy[fullscreen] #movie_player,
+html.yt-lg-fs-ai-overlay ytd-watch-flexy[fullscreen] .html5-video-player {
+  width: 100vw !important;
+  max-width: 100vw !important;
+  right: 0 !important;
+}
+
+html.yt-lg-fs-ai-overlay ytd-watch-flexy[fullscreen] #panels-full-bleed-container,
+html.yt-lg-fs-ai-overlay ytd-watch-flexy[fullscreen] #panels {
+  position: fixed !important;
+  top: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 0 !important;
+  min-width: 0 !important;
+  overflow: visible !important;
+  background: transparent !important;
+  z-index: 2205 !important;
+  pointer-events: none !important;
+}
+
+/* Live Chat / Công chiếu Fullscreen: KHÔNG ép #chat-container về width: 0 (tránh YouTube ResizeObserver co giật!),
+   đưa thẳng #chat-container / ytd-live-chat-frame ra khỏi luồng flex bằng position: fixed cố định bên phải! */
+html.yt-lg-fs-ai-overlay ytd-watch-flexy[fullscreen] #chat-container,
+html.yt-lg-fs-ai-overlay ytd-watch-flexy[fullscreen] #chat {
+  position: fixed !important;
+  top: 16px !important;
+  right: 16px !important;
+  bottom: 84px !important;
+  left: auto !important;
+  width: min(410px, 34vw) !important;
+  max-width: calc(100vw - 32px) !important;
+  height: calc(100vh - 100px) !important;
+  min-height: 0 !important;
+  max-height: calc(100vh - 100px) !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border-radius: 22px !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  z-index: 2205 !important;
+  pointer-events: auto !important;
+}
+
+html.yt-lg-fs-ai-overlay ytd-engagement-panel-section-list-renderer.yt-lg-fs-ai-panel[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"] {
+  position: fixed !important;
+  top: 16px !important;
+  right: 16px !important;
+  bottom: 84px !important;
+  left: auto !important;
+  width: min(410px, 34vw) !important;
+  max-width: calc(100vw - 32px) !important;
+  height: auto !important;
+  max-height: calc(100vh - 100px) !important;
+  margin: 0 !important;
+  z-index: 2205 !important;
+  pointer-events: auto !important;
+}
+
+html.yt-lg-fs-ai-overlay ytd-live-chat-frame.yt-lg-fs-ai-panel:not([collapsed]) {
+  position: relative !important;
+  display: block !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: 100% !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+  z-index: 2205 !important;
+  pointer-events: auto !important;
+}
+
+html.yt-lg-fs-ai-overlay ytd-live-chat-frame.yt-lg-fs-ai-panel iframe#chatframe {
+  display: block !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  max-height: 100% !important;
+  background: transparent !important;
+  background-color: transparent !important;
+  color-scheme: normal !important;
+  border-radius: 22px !important;
+}
+
+/* ===== Tinh chỉnh thiết kế nội bộ hộp Hỏi Gemini AI & Chia sẻ theo chuẩn Liquid Glass trong suốt sang trọng ===== */
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel,
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog {
+  color: rgba(255, 255, 255, 0.95) !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.42) !important;
+}
+
+/* Gemini AI (chỉ áp dụng cho thẻ gợi ý & bong bóng tin nhắn đã nhận diện, KHÔNG gắn viền lên nút Like/Phản hồi/⋮ của hộp Bình luận!) */
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel .yt-lg-ai-glass-card {
+  background: rgba(255, 255, 255, 0.11) !important;
+  background-color: rgba(255, 255, 255, 0.11) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  border-radius: 16px !important;
+  color: rgba(255, 255, 255, 0.96) !important;
+  transition: background-color 0.16s ease, border-color 0.16s ease !important;
+}
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel .yt-lg-ai-glass-card:hover {
+  background: rgba(255, 255, 255, 0.20) !important;
+  background-color: rgba(255, 255, 255, 0.20) !important;
+  border-color: rgba(255, 255, 255, 0.36) !important;
+}
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel .yt-lg-ai-glass-card * {
+  color: rgba(255, 255, 255, 0.96) !important;
+}
+
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel .yt-lg-ai-user-bubble {
+  background: rgba(255, 255, 255, 0.18) !important;
+  background-color: rgba(255, 255, 255, 0.18) !important;
+  border: 1px solid rgba(255, 255, 255, 0.32) !important;
+  color: #ffffff !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.38) !important;
+}
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel .yt-lg-ai-user-bubble * {
+  color: #ffffff !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.38) !important;
+}
+
+/* Hộp Bình luận Fullscreen: bỏ hoàn toàn nền/viền thừa trên các nút hành động (Like, Dislike, Phản hồi, ⋮, Đọc thêm, Dịch) */
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel ytd-comment-engagement-bar button,
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel ytd-comment-action-buttons-renderer button,
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel ytd-comment-view-model button,
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel ytd-comment-view-model [role="button"],
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel ytd-comment-thread-renderer #more,
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel ytd-comment-thread-renderer #less,
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel ytd-comment-thread-renderer ytd-menu-renderer button {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel ytd-comment-view-model button:hover {
+  background: rgba(255, 255, 255, 0.12) !important;
+}
+
+/* Gemini AI: khung nhập "Đặt câu hỏi..." & thanh chân trang không còn vệt tối mờ đục */
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel #footer,
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel [class*="footer"],
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel [class*="input-container"],
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel [class*="composer"] {
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel textarea,
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel input[type="text"],
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel [contenteditable="true"] {
+  background: rgba(16, 20, 28, 0.46) !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  border-radius: 999px !important;
+  color: #ffffff !important;
+  padding: 10px 16px !important;
+}
+
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel textarea::placeholder,
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel input[type="text"]::placeholder {
+  color: rgba(255, 255, 255, 0.72) !important;
+}
+
+html.yt-lg-popup-glass .yt-lg-fs-ai-panel ytd-engagement-panel-title-header-renderer {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14) !important;
+}
+
+/* Hộp Chia sẻ: bỏ hộp đen đặc quanh URL -> đổi thành thanh kính tối mờ, nút Sao chép trắng nổi bật & chữ dễ đọc */
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog #bar.yt-copy-link-renderer,
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog yt-copy-link-renderer #bar {
+  background: rgba(14, 18, 26, 0.46) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  border-radius: 16px !important;
+}
+
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog yt-copy-link-renderer input#share-url {
+  color: rgba(255, 255, 255, 0.96) !important;
+}
+
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog yt-copy-link-renderer #copy-button button,
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog yt-copy-link-renderer .yt-spec-button-shape-next,
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog button.yt-spec-button-shape-next--filled,
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog button.yt-spec-button-shape-next--mono.yt-spec-button-shape-next--filled {
+  background: rgba(255, 255, 255, 0.92) !important;
+  color: #111318 !important;
+  border: none !important;
+  font-weight: 600 !important;
+  text-shadow: none !important;
+}
+
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog yt-copy-link-renderer #copy-button button *,
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog button.yt-spec-button-shape-next--filled *,
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog button.yt-spec-button-shape-next--mono.yt-spec-button-shape-next--filled * {
+  color: #111318 !important;
+  text-shadow: none !important;
+}
+
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog yt-copy-link-renderer #copy-button button:hover,
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog button.yt-spec-button-shape-next--filled:hover {
+  background: #ffffff !important;
+}
+
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog #title,
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog #subtitle,
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog #checkboxLabel,
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog .yt-start-at-renderer,
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog yt-share-target-renderer #title {
+  color: rgba(255, 255, 255, 0.94) !important;
+}
+
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog #divider,
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog .ytd-unified-share-panel-renderer {
+  border-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog yt-share-target-renderer {
+  transition: transform 0.18s cubic-bezier(0.22, 1.3, 0.36, 1) !important;
+}
+
+html.yt-lg-popup-glass .yt-lg-fs-share-dialog yt-share-target-renderer:hover {
+  transform: translateY(-2px) scale(1.04) !important;
+}
+
+.html5-video-player.yt-lg-active .ytp-popup.ytp-contextmenu.yt-lg-more-videos-panel.yt-lg-mv-closing,
+.html5-video-player.yt-lg-active .ytp-popup.ytp-contextmenu.yt-lg-more-videos-panel.yt-lg-mv-closing > * {
+  pointer-events: none !important;
+  transition: none !important;
+}
+
+/* ===== Fullscreen Centered Vertical "More Videos" Liquid Glass Modal ===== */
+.html5-video-player.yt-lg-active .ytp-popup.ytp-contextmenu.yt-lg-more-videos-panel {
+  position: absolute !important;
+  z-index: 2020 !important;
+  border-radius: 22px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: column !important;
+  color: #ffffff !important;
+  font-family: "Roboto", "Segoe UI", "Noto Sans", Arial, sans-serif !important;
+  box-sizing: border-box !important;
+  pointer-events: auto !important;
+}
+.yt-lg-mv-header {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  padding: 14px 16px 12px 18px !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14) !important;
+  flex: 0 0 auto !important;
+}
+.yt-lg-mv-title {
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.01em !important;
+  color: rgba(255, 255, 255, 0.96) !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.35) !important;
+}
+.yt-lg-mv-close {
+  width: 30px !important;
+  height: 30px !important;
+  border-radius: 999px !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  background: rgba(255, 255, 255, 0.12) !important;
+  color: rgba(255, 255, 255, 0.94) !important;
+  font-size: 18px !important;
+  line-height: 1 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
+  transition: background-color 0.16s ease, transform 0.16s cubic-bezier(0.22, 1.4, 0.36, 1) !important;
+}
+.yt-lg-mv-close:hover {
+  background: rgba(255, 255, 255, 0.24) !important;
+  transform: scale(1.08) !important;
+}
+.yt-lg-mv-close:active {
+  transform: scale(0.9) !important;
+}
+.yt-lg-mv-list {
+  flex: 1 1 auto !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  margin: 0 0 10px 0 !important;
+  padding: 12px 12px 28px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+  scrollbar-width: thin !important;
+  scrollbar-color: rgba(255, 255, 255, 0.26) transparent !important;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0px, #000 12px, #000 calc(100% - 34px), transparent 100%) !important;
+  mask-image: linear-gradient(to bottom, transparent 0px, #000 12px, #000 calc(100% - 34px), transparent 100%) !important;
+}
+
+/* Ẩn nút ^ (Video khác) trong lúc nó đã biến hình lỏng thành hộp Video khác ở giữa màn hình */
+.yt-lg-mv-anchor-hidden {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 0.12s ease !important;
+}
+
+/* Khi Fullscreen: nút Video khác (^) gia nhập trực tiếp vào thanh điều khiển, không che sóng nhiệt ở giữa
+   và hỗ trợ đầy đủ kéo thả đổi vị trí (Chỉnh sửa bố cục) + đồng bộ hồ sơ! */
+.html5-video-player.yt-lg-active .ytp-chrome-controls .yt-lg-mv-docked {
+  position: relative !important;
+  left: auto !important;
+  right: auto !important;
+  top: auto !important;
+  bottom: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  flex: 0 0 auto !important;
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  align-self: center !important;
+  z-index: 60 !important;
+}
+.html5-video-player.yt-lg-active.ytp-big-mode .ytp-chrome-controls .yt-lg-mv-docked {
+  width: 48px !important;
+  height: 48px !important;
+  min-width: 48px !important;
+}
+.yt-lg-mv-list::-webkit-scrollbar {
+  width: 6px !important;
+}
+.yt-lg-mv-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.26) !important;
+  border-radius: 999px !important;
+}
+.yt-lg-mv-card {
+  display: flex !important;
+  align-items: flex-start !important;
+  gap: 12px !important;
+  padding: 8px !important;
+  border-radius: 14px !important;
+  text-decoration: none !important;
+  color: #ffffff !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+  cursor: pointer !important;
+  transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.2s cubic-bezier(0.22, 1.25, 0.36, 1) !important;
+}
+.yt-lg-mv-card:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  transform: translate3d(2px, 0, 0) !important;
+}
+.yt-lg-mv-card:active {
+  transform: scale(0.985) !important;
+}
+.yt-lg-mv-thumb-wrap {
+  position: relative !important;
+  flex: 0 0 156px !important;
+  width: 156px !important;
+  height: 88px !important;
+  border-radius: 10px !important;
+  overflow: hidden !important;
+  background: rgba(0, 0, 0, 0.45) !important;
+}
+.yt-lg-mv-thumb {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  display: block !important;
+}
+.yt-lg-mv-dur {
+  position: absolute !important;
+  right: 5px !important;
+  bottom: 5px !important;
+  padding: 2px 5px !important;
+  border-radius: 5px !important;
+  background: rgba(0, 0, 0, 0.78) !important;
+  color: #ffffff !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  line-height: 1.15 !important;
+}
+.yt-lg-mv-info {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 4px !important;
+  padding-top: 2px !important;
+}
+.yt-lg-mv-vtitle {
+  font-size: 13.5px !important;
+  font-weight: 600 !important;
+  line-height: 1.32 !important;
+  color: rgba(255, 255, 255, 0.96) !important;
+  display: -webkit-box !important;
+  -webkit-line-clamp: 2 !important;
+  -webkit-box-orient: vertical !important;
+  overflow: hidden !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.4) !important;
+}
+.yt-lg-mv-ch {
+  font-size: 12px !important;
+  color: rgba(255, 255, 255, 0.76) !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+.yt-lg-mv-meta {
+  font-size: 11.5px !important;
+  color: rgba(255, 255, 255, 0.62) !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+.yt-lg-mv-empty {
+  padding: 36px 16px !important;
+  text-align: center !important;
+  color: rgba(255, 255, 255, 0.72) !important;
+  font-size: 13.5px !important;
 }
 
 .html5-video-player.yt-lg-active .yt-lg-popup-canvas.yt-lg-morphing,
@@ -864,6 +1441,42 @@ html.yt-lg-popup-glass .ytp-popup.ytp-settings-menu .ytp-menuitem:hover,
 html.yt-lg-popup-glass .ytp-popup.ytp-contextmenu .ytp-menuitem:hover,
 html.yt-lg-popup-glass .ytp-contextmenu .ytp-menuitem:hover {
   background-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+/* Fix YouTube right-click context menu checkbox ("Vòng lặp" / Loop): show crisp checkmark instead of empty gray capsule */
+html.yt-lg-popup-glass .ytp-contextmenu:not(.ytp-settings-menu) .ytp-menuitem[role="menuitemcheckbox"] .ytp-menuitem-toggle-checkbox {
+  width: 20px !important;
+  height: 20px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  position: relative !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+html.yt-lg-popup-glass .ytp-contextmenu:not(.ytp-settings-menu) .ytp-menuitem[role="menuitemcheckbox"] .ytp-menuitem-toggle-checkbox::before,
+html.yt-lg-popup-glass .ytp-contextmenu:not(.ytp-settings-menu) .ytp-menuitem[role="menuitemcheckbox"] .ytp-menuitem-toggle-checkbox::after {
+  content: none !important;
+  display: none !important;
+}
+
+html.yt-lg-popup-glass .ytp-contextmenu:not(.ytp-settings-menu) .ytp-menuitem[role="menuitemcheckbox"][aria-checked="true"] .ytp-menuitem-toggle-checkbox::after {
+  content: "" !important;
+  display: block !important;
+  position: static !important;
+  width: 5px !important;
+  height: 10px !important;
+  border: solid rgba(255, 255, 255, 0.96) !important;
+  border-width: 0 2px 2px 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  transform: rotate(45deg) translate(-1px, -1px) !important;
 }
 
 /* ============================================================================
@@ -2016,6 +2629,7 @@ html.yt-lg-native-blur.yt-lg-popup-glass .ytp-popup.ytp-settings-menu,
 html.yt-lg-native-blur.yt-lg-popup-glass .ytp-popup.ytp-contextmenu,
 html.yt-lg-native-blur.yt-lg-popup-glass .ytp-contextmenu,
 .html5-video-player.yt-lg-active.yt-lg-native-blur .ytp-popup.ytp-contextmenu.ytdm-replies-panel,
+.html5-video-player.yt-lg-active.yt-lg-native-blur .ytp-popup.ytp-contextmenu.yt-lg-more-videos-panel,
 .html5-video-player.yt-lg-active.yt-lg-native-blur .ytp-popup.ytp-contextmenu.ytdm-ctx-menu {
   background: rgba(22, 22, 26, 0.56) !important;
   -webkit-backdrop-filter: blur(var(--yt-lg-blur-px, 16px)) saturate(145%) !important;
@@ -2078,4 +2692,280 @@ html.yt-lg-native-blur.yt-lg-popup-glass .ytp-contextmenu,
     box-shadow: inset 0 0 0 1px rgba(255, 70, 85, 0), 0 0 0 rgba(255, 60, 75, 0);
     background-color: transparent;
   }
+}
+
+/* ============================================================================
+   iOS 27 Home Screen App Launch & Swipe-to-Home Indicator Spring Transitions
+   ============================================================================ */
+
+/* Giữ thanh cuộn ổn định xuyên suốt (tránh nhảy ngang 17px khi nắm thanh Home hoặc khi đáp về Trang chủ!) */
+html.yt-lg-ios-enabled {
+  overflow-y: scroll !important;
+}
+
+/* Loại bỏ hoàn toàn nền hộp đen/mờ giật cục của thanh YouTube trên cùng -> thay bằng dải gradient mờ mềm mại
+   sau logo YouTube, thanh tìm kiếm và cụm icon bên phải để lướt Trang chủ thoáng mắt và không bao giờ bụp hộp! */
+html.yt-lg-ios-enabled #frosted-glass.with-chipbar.ytd-app,
+html.yt-lg-ios-enabled #frosted-glass.ytd-app,
+html.yt-lg-ios-enabled #background.ytd-masthead,
+html.yt-lg-ios-enabled ytd-masthead {
+  background: transparent !important;
+  background-color: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+html.yt-lg-ios-enabled #masthead-container::before {
+  content: "" !important;
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  height: 58px !important;
+  background: linear-gradient(
+    to bottom,
+    rgba(10, 11, 14, 0.88) 0%,
+    rgba(10, 11, 14, 0.56) 62%,
+    rgba(10, 11, 14, 0.0) 100%
+  ) !important;
+  pointer-events: none !important;
+  z-index: -1 !important;
+  transition: opacity 0.25s ease !important;
+}
+
+html.yt-lg-ios-enabled #chips-wrapper.ytd-feed-filter-chip-bar-renderer {
+  background: linear-gradient(
+    to bottom,
+    rgba(10, 11, 14, 0.74) 0%,
+    rgba(10, 11, 14, 0.36) 72%,
+    rgba(10, 11, 14, 0.0) 100%
+  ) !important;
+}
+
+/* Giữ nguyên thanh YouTube phía trên (#masthead-container) cố định xuyên suốt lúc mở/vuốt/đóng */
+html.yt-lg-ios-home-bg-on #masthead-container {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  z-index: 9060 !important;
+}
+
+/* Giữ thanh điều hướng cạnh trái (mini-guide / guide) cố định đúng vị trí trên Trang chủ */
+html.yt-lg-ios-home-bg-on ytd-mini-guide-renderer,
+html.yt-lg-ios-home-bg-on tp-yt-app-drawer#guide {
+  z-index: 8996 !important;
+}
+
+/* Giữ Trang chủ YouTube ở top: 0 + padding-top: 56px — CHỈ dùng GPU transform (KHÔNG animate filter: blur mỗi frame!) */
+html.yt-lg-ios-home-bg-on ytd-browse[page-subtype="home"] {
+  display: block !important;
+  visibility: visible !important;
+  position: fixed !important;
+  top: 0 !important;
+  left: var(--yt-lg-home-left, 72px) !important;
+  width: calc(100% - var(--yt-lg-home-left, 72px)) !important;
+  height: 100vh !important;
+  padding-top: var(--yt-lg-home-top, 56px) !important;
+  box-sizing: border-box !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  z-index: 8990 !important;
+  pointer-events: none !important;
+  transform-origin: center center !important;
+  contain: layout style paint !important;
+  will-change: transform !important;
+  background: var(--yt-spec-base-background, #0f0f0f) !important;
+}
+
+/* Cho phép bấm trực tiếp vào bất kỳ video nào trên Trang chủ NGAY GIỮA LÚC ĐANG THU ĐÓNG (true non-linear interruptible!) */
+html.yt-lg-ios-home-bg-on.yt-lg-ios-closing ytd-browse[page-subtype="home"] {
+  pointer-events: auto !important;
+}
+
+/* Lớp phủ tối thuần GPU (chỉ animate opacity 0..1, KHÔNG dùng full-screen backdrop-filter: blur() gây tụt FPS!) */
+.yt-lg-ios-dim-scrim {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100vh !important;
+  z-index: 8993 !important;
+  pointer-events: none !important;
+  background: rgba(6, 7, 10, 0.72) !important;
+  opacity: 0;
+  display: none !important;
+  will-change: opacity !important;
+}
+
+.yt-lg-ios-dim-scrim.is-active {
+  display: block !important;
+}
+
+/* Giữ ẩn trang Watch vừa thu xong trong lúc tab mở trực tiếp đang chờ Trang chủ tải (chống nháy lại khung video cũ!) */
+html.yt-lg-ios-await-home ytd-watch-flexy {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Ẩn thẻ thumbnail nguồn & khung hover xem trước trên Home trong lúc "App" trang Watch đang mở/bay */
+.yt-lg-ios-source-hidden {
+  opacity: 0 !important;
+}
+
+html.yt-lg-ios-home-bg-on ytd-video-preview {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+/* Trang xem Video (ytd-watch-flexy): contain: layout style paint chống layout thrash khi đang phóng/thu */
+html.yt-lg-ios-watch-active ytd-watch-flexy {
+  display: block !important;
+  visibility: visible !important;
+  position: fixed !important;
+  top: 56px !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: calc(100vh - 56px) !important;
+  margin: 0 !important;
+  padding-top: 0 !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
+  z-index: 9010 !important;
+  background: var(--yt-spec-base-background, #0f0f0f) !important;
+  transform-origin: center center !important;
+  contain: layout style paint !important;
+  will-change: transform, border-radius, opacity !important;
+  pointer-events: none !important;
+}
+
+/* Khung nền trang Watch bung đồng bộ cùng lúc khi bấm mở video (tạo khung mở cho tiêu đề, đề xuất & bình luận) */
+.yt-lg-ios-open-frame {
+  position: fixed !important;
+  top: 56px !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: calc(100vh - 56px) !important;
+  z-index: 9005 !important;
+  pointer-events: none !important;
+  overflow: hidden !important;
+  transform-origin: center center !important;
+  opacity: 0;
+  display: none !important;
+  background: var(--yt-spec-base-background, #0f0f0f) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14) !important;
+  will-change: transform, border-radius, opacity !important;
+}
+
+.yt-lg-ios-open-frame.is-active {
+  display: block !important;
+}
+
+/* Màng thumbnail tỷ lệ 16:9 chuẩn (1600×900) để scale đồng đều 1:1 -> TUYỆT ĐỐI KHÔNG BỊ KÉO GIÃN DỌC! */
+.yt-lg-ios-hero-veil {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 1600px !important;
+  height: 900px !important;
+  z-index: 9020 !important;
+  pointer-events: none !important;
+  overflow: hidden !important;
+  transform-origin: center center !important;
+  opacity: 0;
+  display: none !important;
+  background: #0f0f0f !important;
+  box-shadow: none !important;
+  will-change: transform, border-radius, opacity !important;
+}
+
+.yt-lg-ios-hero-veil.is-active {
+  display: block !important;
+}
+
+.yt-lg-ios-hero-img {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  display: block !important;
+}
+
+/* Thanh Home Indicator kiểu iPhone ở chính giữa đáy màn hình tab (vuốt lên để về Trang chủ) */
+.yt-lg-ios-home-indicator {
+  position: fixed !important;
+  left: 50% !important;
+  bottom: 0 !important;
+  transform: translateX(-50%) translateY(20px) !important;
+  width: 220px !important;
+  height: 26px !important;
+  z-index: 9500 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  padding-bottom: 6px !important;
+  box-sizing: border-box !important;
+  cursor: grab !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  touch-action: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 0.24s ease, transform 0.32s cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.yt-lg-ios-home-indicator.is-visible {
+  opacity: 1 !important;
+  transform: translateX(-50%) translateY(0) !important;
+  pointer-events: auto !important;
+}
+
+.yt-lg-ios-home-indicator.is-dragging {
+  cursor: grabbing !important;
+}
+
+.yt-lg-ios-home-pill {
+  width: 136px !important;
+  height: 5px !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.48) !important;
+  box-shadow: 0 1px 8px rgba(0, 0, 0, 0.45), inset 0 0 0 0.5px rgba(255, 255, 255, 0.32) !important;
+  -webkit-backdrop-filter: blur(8px) saturate(160%) !important;
+  backdrop-filter: blur(8px) saturate(160%) !important;
+  transition: width 0.22s cubic-bezier(0.22, 1.35, 0.36, 1), height 0.2s ease, background-color 0.2s ease, transform 0.22s cubic-bezier(0.22, 1.35, 0.36, 1) !important;
+}
+
+.yt-lg-ios-home-indicator:hover .yt-lg-ios-home-pill,
+.yt-lg-ios-home-indicator.is-dragging .yt-lg-ios-home-pill {
+  width: 162px !important;
+  height: 6px !important;
+  background: rgba(255, 255, 255, 0.90) !important;
+  transform: translateY(-2px) !important;
+}
+
+.yt-lg-ios-home-tip {
+  position: absolute !important;
+  bottom: 22px !important;
+  padding: 4px 10px !important;
+  border-radius: 999px !important;
+  background: rgba(18, 20, 26, 0.72) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(150%) !important;
+  backdrop-filter: blur(10px) saturate(150%) !important;
+  color: rgba(255, 255, 255, 0.94) !important;
+  font-family: "Roboto", "Segoe UI", Arial, sans-serif !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  white-space: nowrap !important;
+  pointer-events: none !important;
+  opacity: 0 !important;
+  transform: translateY(5px) scale(0.94) !important;
+  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1.2, 0.36, 1) !important;
+}
+
+.yt-lg-ios-home-indicator:hover:not(.is-dragging) .yt-lg-ios-home-tip {
+  opacity: 1 !important;
+  transform: translateY(0) scale(1) !important;
 }

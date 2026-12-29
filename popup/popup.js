@@ -665,6 +665,9 @@
     const tilt3dToggle = document.getElementById('tilt3d');
     if (tilt3dToggle) tilt3dToggle.checked = Boolean(settings.tilt3d);
 
+    const iosHomeToggle = document.getElementById('iosHomeTransition');
+    if (iosHomeToggle) iosHomeToggle.checked = Boolean(settings.iosHomeTransition);
+
     const hapticToggle = document.getElementById('hapticSounds');
     if (hapticToggle) hapticToggle.checked = Boolean(settings.hapticSounds);
     const hapticVolRow = document.getElementById('hapticVolumeRow');
@@ -1235,6 +1238,15 @@
       tilt3dToggle.addEventListener('change', () => {
         commitSettings((s) => {
           s.tilt3d = tilt3dToggle.checked;
+        });
+      });
+    }
+
+    const iosHomeToggle = document.getElementById('iosHomeTransition');
+    if (iosHomeToggle) {
+      iosHomeToggle.addEventListener('change', () => {
+        commitSettings((s) => {
+          s.iosHomeTransition = iosHomeToggle.checked;
         });
       });
     }

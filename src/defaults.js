@@ -36,6 +36,7 @@
     rightControlsMode: 'split', // 'grouped' | 'split'
     pinControlBar: false,      // Keep bottom video control bar pinned & visible even when not hovering
     tilt3d: false,             // Enable 3D perspective bend/tilt across popup, morph, tooltip, & drag animations
+    iosHomeTransition: true,   // iOS 27 Home Screen App Launch & Home Indicator swipe-to-home spring transition
     hapticSounds: true,        // Subtle Web Audio glass/water micro-haptic sounds for UI interactions
     hapticVolume: 0.65,        // 0 .. 1.0 (Haptic sound pack volume)
     layoutEdit: false,         // Enable pull-to-detach iPhone-style layout arrangement on player bar
@@ -87,6 +88,7 @@
         rightControlsMode: 'split',
         pinControlBar: false,
         tilt3d: false,
+        iosHomeTransition: true,
         hapticSounds: true,
         hapticVolume: 0.65,
         layoutEdit: false,
@@ -121,7 +123,7 @@
     ];
   }
 
-  const VALID_LAYOUT_TOKEN = /^(play|prev|next|volume|time|chapter|rc-left|rc-right|settings|ext:[a-zA-Z0-9_.:#-]{1,64})$/;
+  const VALID_LAYOUT_TOKEN = /^(play|prev|next|volume|time|chapter|rc-left|rc-right|settings|more-videos|ext:[a-zA-Z0-9_.:#-]{1,64})$/;
 
   function sanitizeCustomLayout(raw) {
     const src = raw && typeof raw === 'object' ? raw : {};
@@ -196,6 +198,7 @@
         : DEFAULT_SETTINGS.rightControlsMode,
       pinControlBar: typeof src.pinControlBar === 'boolean' ? src.pinControlBar : DEFAULT_SETTINGS.pinControlBar,
       tilt3d: typeof src.tilt3d === 'boolean' ? src.tilt3d : DEFAULT_SETTINGS.tilt3d,
+      iosHomeTransition: typeof src.iosHomeTransition === 'boolean' ? src.iosHomeTransition : DEFAULT_SETTINGS.iosHomeTransition,
       hapticSounds: typeof src.hapticSounds === 'boolean' ? src.hapticSounds : DEFAULT_SETTINGS.hapticSounds,
       hapticVolume: clamp(src.hapticVolume, 0, 1, DEFAULT_SETTINGS.hapticVolume),
       layoutEdit: typeof src.layoutEdit === 'boolean' ? src.layoutEdit : DEFAULT_SETTINGS.layoutEdit,

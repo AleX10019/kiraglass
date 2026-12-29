@@ -11,7 +11,17 @@ Chrome / Chromium extension (Manifest V3) that brings an **iOS 27-inspired real-
 
 ---
 
-## What's New in v2.5 / Có gì mới ở v2.5
+## What's New in v2.6 / Có gì mới ở v2.6
+
+- **iOS 27 Home Screen ↔ Watch Page Spring Transition:**
+  - Treat YouTube's Home page like an **iOS 27 Home Screen** — clicking any video (including inline hover previews) launches the full Watch page out of its thumbnail with a sub-stepped WWDC harmonic spring, natural 3D `rotateX / rotateY / rotateZ` tilt, asymmetric liquid-droplet corners, and a 16:9 aspect-locked hero crossfade (toggleable in the popup).
+  - **iOS Bottom Home Indicator + `Esc` / `Backspace` Swipe-Back:** Drag up from the bottom Home Indicator pill (or press **`Esc` / `Backspace`**) to shrink the live Watch page back into its original Home thumbnail — even after watching multiple sidebar videos or scrolling into comments — with **zero Home feed reload** and preserved scroll position.
+  - **True Non-Linear Spam Interruption (`120–144fps` Pure GPU):** Interrupt opening mid-air or click any video on Home mid-close for instant mid-air spring reversal with continuous velocity, zero frame jump, and sleek top navbar / category-chip fade gradients.
+- **Full Liquid Glass Fullscreen Suite (More Videos, Quick Actions, Gemini AI, Comments & Live Chat):**
+  - Docked the Fullscreen **`^` (More Videos)** button into the right control bar (draggable in **Arrange layout** and saved in **Profiles**, leaving the middle gap clear for [KiraDan](https://github.com/AleX10019/kiradan)'s heatmap) — clicking blooms a liquid droplet into a centered vertical scrollable video drawer with true WebGL reverse-droplet spring collapse.
+  - Brought all 3 glass styles (*Liquid Glass*, *Standard Blur*, *Clear*), elastic drag-stretch with trailing-edge follow, 3D tilt, and wheel overscroll bounce to Fullscreen **Quick Actions**, **Overflow (`...`) / Save to Playlist**, centered **Share**, and right-edge floating **Ask Gemini AI**, **Comments**, and **Live Chat / Premiere Replay** panels (expanding smoothly from Quick Actions without shrinking the `100vw` video while locking accidental fullscreen grid scroll).
+
+### Previous Highlights (v2.5)
 
 - **Quick `< Group buttons >` Stepper in YouTube Settings (`⚙️`):** Switch directly between **`Single bar / Gộp 1 thanh`** and **`Split groups / Tách theo nhóm`** right below *Arrange layout*, with bouncy FLIP split/merge spring animations & haptic SFX (2-way synced with the popup).
 - **Quick `< Glass >` Stepper in YouTube Settings (`⚙️`):** Cycle instantly between **`Liquid` → `Blur (YouTube)` → `Clear / Trong suốt`** directly inside YouTube's Settings menu (automatically skips `Liquid` when WebGL/hardware acceleration is unavailable).
@@ -49,8 +59,9 @@ Chrome / Chromium extension (Manifest V3) that brings an **iOS 27-inspired real-
 1. **Glass Style & Haptics / Kiểu kính & Âm thanh:** Open the **KiraGlass** popup to switch between **Liquid Glass**, **Standard Blur**, and **Clear**, or adjust **Haptic Sounds** volume.
 2. **Volume & 200% Boost / Âm lượng 200%:** Click the **Volume** icon for `0–100%`, or **press & hold `0.5s`** to morph upward into **200% Volume Boost**.
 3. **Keyboard Shortcuts / Phím tắt:** Use **`Space` / `K` / `M` / `C` / `T` / `F` / `←` / `→` / `J` / `L`** for full press-and-glow animations on the matching glass buttons.
-4. **Layout Editor / Sắp xếp bố cục:** Toggle **Arrange layout / Sắp xếp bố cục** in YouTube's **Settings (`⚙️`)** or the popup, then pull any capsule to rearrange.
+4. **Layout Editor / Sắp xếp bố cục:** Toggle **Arrange layout / Sắp xếp bố cục** in YouTube's **Settings (`⚙️`)** or the popup, then pull any capsule (including Fullscreen **`^` More Videos**) to rearrange.
 5. **Subtitles & Pin / Phụ đề & Ghim thanh:** Resize subtitles inside **`⚙️ → Subtitles/CC`**; click **`📌`** on the bar to pin controls permanently.
+6. **iOS 27 Home Transition / Vuốt về Trang chủ:** Click any Home video to spring-launch; drag the bottom **Home Indicator** pill upward (or press **`Esc` / `Backspace`**) to collapse smoothly back to Home without reloading your feed.
 
 ---
 

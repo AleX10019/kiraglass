@@ -183,4 +183,116 @@
     },
     true
   );
+
+  // Ngăn YouTube tự làm mới Trang chủ (stale Home cache / FEwhat_to_watch) khi để tab Trang chủ lâu rồi mở video & vuốt về!
+  let blockHomeRefreshUntil = 0;
+
+  function refreshCurrentHistoryStateTimestamps() {
+    try {
+      const st = window.history && window.history.state;
+      if (!st || typeof st !== 'object') return;
+      const now = Date.now();
+      let touched = false;
+      const clone = Array.isArray(st) ? st.slice() : { ...st };
+      const bumpObj = (obj, depth) => {
+        if (!obj || typeof obj !== 'object' || depth > 3) return;
+        const keys = Object.keys(obj);
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i];
+          const v = obj[k];
+          if (typeof v === 'number' && v > 1600000000000 && v < now + 86400000 && /time|stamp|saved|entry|date/i.test(k)) {
+            obj[k] = now;
+            touched = true;
+          } else if (v && typeof v === 'object' && depth < 3) {
+            obj[k] = Array.isArray(v) ? v.slice() : { ...v };
+            bumpObj(obj[k], depth + 1);
+          }
+        }
+      };
+      bumpObj(clone, 0);
+      if (touched) {
+        window.history.replaceState(clone, '', window.location.href);
+      }
+    } catch (_err) {
+      // Ignore
+    }
+  }
+
+  window.addEventListener('yt-lg-ios-refresh-home-state', () => {
+    refreshCurrentHistoryStateTimestamps();
+  });
+
+  window.addEventListener('yt-lg-ios-block-home-refresh', (e) => {
+    const until = e && e.detail && Number(e.detail.until);
+    if (Number.isFinite(until) && until > Date.now()) {
+      blockHomeRefreshUntil = Math.max(blockHomeRefreshUntil, until);
+    }
+  });
+
+  // Chạy ở pha capture TRƯỚC router của YouTube khi history.go(-steps) kích hoạt popstate -> YouTube thấy cache Home mới 0ms, KHÔNG tự reload!
+  window.addEventListener('popstate', () => {
+    if (blockHomeRefreshUntil && Date.now() < blockHomeRefreshUntil) {
+      refreshCurrentHistoryStateTimestamps();
+    }
+  }, true);
+
+  function extractBodyText(body) {
+    if (!body) return '';
+    if (typeof body === 'string') return body;
+    try {
+      if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
+        return new TextDecoder().decode(body);
+      }
+    } catch (_err) { /* ignore */ }
+    return '';
+  }
+
+  if (typeof window.fetch === 'function' && !window.__kiraGlassHomeFetchHooked) {
+    window.__kiraGlassHomeFetchHooked = true;
+    const origFetch = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+      try {
+        if (blockHomeRefreshUntil && Date.now() < blockHomeRefreshUntil) {
+          const url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+          if (url && url.includes('/youtubei/v1/browse')) {
+            const bodyStr = extractBodyText(init && init.body);
+            if (bodyStr.includes('"FEwhat_to_watch"') && !bodyStr.includes('"continuation"')) {
+              return Promise.reject(new DOMException('KiraGlass preserved cached Home feed', 'AbortError'));
+            }
+          }
+        }
+      } catch (_err) {
+        // Fall through to native fetch
+      }
+      return origFetch(input, init);
+    };
+  }
+
+  // Chặn luôn cả XMLHttpRequest nếu YouTube dùng XHR làm mới FEwhat_to_watch trong cửa sổ vuốt về
+  if (typeof window.XMLHttpRequest === 'function' && !window.__kiraGlassHomeXhrHooked) {
+    window.__kiraGlassHomeXhrHooked = true;
+    const origOpen = XMLHttpRequest.prototype.open;
+    const origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      this.__ytLgUrl = typeof url === 'string' ? url : '';
+      return origOpen.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function (body) {
+      try {
+        if (
+          blockHomeRefreshUntil &&
+          Date.now() < blockHomeRefreshUntil &&
+          this.__ytLgUrl &&
+          this.__ytLgUrl.includes('/youtubei/v1/browse')
+        ) {
+          const bodyStr = extractBodyText(body);
+          if (bodyStr.includes('"FEwhat_to_watch"') && !bodyStr.includes('"continuation"')) {
+            this.abort();
+            return;
+          }
+        }
+      } catch (_err) { /* ignore */ }
+      return origSend.apply(this, arguments);
+    };
+  }
 })();

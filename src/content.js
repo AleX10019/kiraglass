@@ -1313,7 +1313,8 @@
             this.pressedPillEl.classList.contains('ytp-popup') ||
             this.pressedPillEl.classList.contains('ytp-contextmenu') ||
             this.pressedPillEl.classList.contains('ytdm-replies-panel') ||
-            this.pressedPillEl.classList.contains('ytdm-ctx-menu')
+            this.pressedPillEl.classList.contains('ytdm-ctx-menu') ||
+            this.pressedPillEl.classList.contains('yt-lg-ext-glass-popup')
           );
           const isCirclePill = Boolean(
             !isPopupCard &&
@@ -1378,10 +1379,27 @@
               const overDist2 = overDist * overDist;
               const cos2 = (overX * overX) / overDist2;
               const sin2 = (overY * overY) / overDist2;
-              sp.targetSx = pull * (0.195 * cos2 - 0.088 * sin2);
-              sp.targetSy = pull * (0.195 * sin2 - 0.088 * cos2);
+              const boxW = rw > 8 ? rw : 64;
+              const boxH = rh > 8 ? rh : 64;
+              // Giữ độ giãn tỷ lệ tự nhiên trên mọi kích thước nút/hộp lớn nhỏ
+              const maxPosSx = Math.min(0.195, 34 / Math.max(90, boxW));
+              const maxPosSy = Math.min(0.195, 34 / Math.max(90, boxH));
+              sp.targetSx = pull * (maxPosSx * cos2 - 0.082 * sin2);
+              sp.targetSy = pull * (maxPosSy * sin2 - 0.082 * cos2);
               sp.target = 0.945 + 0.065 * pull;
               sp.targetPulse = 0.86 + 0.14 * pull;
+
+              // Đảm bảo phần ĐUÔI của hộp/nút luôn bị kéo nhẹ theo hướng kéo (không bao giờ phình lùi ngược lại!)
+              const halfGrowX = 0.5 * boxW * Math.max(0, sp.targetSx);
+              const halfGrowY = 0.5 * boxH * Math.max(0, sp.targetSy);
+              const tailFollowX = Math.abs(overX) > 0.5
+                ? Math.sign(overX) * (halfGrowX + 9.5 * Math.tanh(Math.abs(overX) / 42))
+                : overTx;
+              const tailFollowY = Math.abs(overY) > 0.5
+                ? Math.sign(overY) * (halfGrowY + 8.5 * Math.tanh(Math.abs(overY) / 42))
+                : overTy;
+              sp.targetTx = innerTx + tailFollowX;
+              sp.targetTy = innerTy + tailFollowY;
             } else {
               sp.targetSx = 0;
               sp.targetSy = 0;
@@ -1389,8 +1407,12 @@
               sp.targetPulse = 0.86;
             }
 
-            // 3D perspective tilt when dragging Settings / Context menu glass cards
-            if (this.pressedPillEl.classList.contains('ytp-popup') || this.pressedPillEl.classList.contains('ytp-contextmenu')) {
+            // 3D perspective tilt when dragging Settings / Context menu / Fullscreen glass cards
+            if (
+              this.pressedPillEl.classList.contains('ytp-popup') ||
+              this.pressedPillEl.classList.contains('ytp-contextmenu') ||
+              this.pressedPillEl.classList.contains('yt-lg-ext-glass-popup')
+            ) {
               sp.targetRy = 2.2 * Math.tanh(dx / 45) + 9.2 * Math.tanh(overX / 58);
               sp.targetRx = 2.2 * Math.tanh(-dy / 45) + 9.2 * Math.tanh(-overY / 58);
               sp.targetRz = 2.4 * Math.tanh(overX / 85);
@@ -1549,10 +1571,18 @@
         if (!this.pressedPillEl) return;
         const sp = this.pillSprings.get(this.pressedPillEl);
         if (sp) {
+          const isPopupPill =
+            this.pressedPillEl.classList.contains('yt-lg-ext-glass-popup') ||
+            this.pressedPillEl.classList.contains('ytp-popup') ||
+            this.pressedPillEl.classList.contains('ytp-contextmenu');
           const wasDragged = sp.dragDist > 6;
-          if (sp.dragDist > 20) {
-            // Suppress accidental button/menuitem activation when user intentionally dragged far to stretch
-            this.suppressClickUntil = performance.now() + 90;
+          if (sp.dragDist > 20 || (isPopupPill && wasDragged)) {
+            // Chặn click/mouseup/tap sau khi kéo giãn ra ngoài hộp để YouTube không tự đóng menu 3 chấm / Chia sẻ / Lưu vào / Gemini AI!
+            this.suppressClickUntil = performance.now() + (isPopupPill ? 280 : 90);
+            if (isPopupPill && e && e.type === 'pointerup') {
+              e.stopPropagation();
+              e.stopImmediatePropagation();
+            }
           }
           sp.pressed = false;
           sp.target = 1.0;
@@ -1584,7 +1614,6 @@
       };
       this.onPillClickSuppress = (e) => {
         if (this.suppressClickUntil && performance.now() < this.suppressClickUntil) {
-          this.suppressClickUntil = 0;
           e.preventDefault();
           e.stopPropagation();
           e.stopImmediatePropagation();
@@ -1606,10 +1635,12 @@
         }
       };
       document.addEventListener('pointerdown', this.onPillPointerDown, true);
-      document.addEventListener('click', this.onPillClickSuppress, true);
+      window.addEventListener('click', this.onPillClickSuppress, true);
+      window.addEventListener('mouseup', this.onPillClickSuppress, true);
+      window.addEventListener('tap', this.onPillClickSuppress, true);
       document.addEventListener('dragstart', this.onPillDragStart, true);
       window.addEventListener('pointermove', this.onPillPointerMove, { passive: true });
-      window.addEventListener('pointerup', this.onPillPointerUp, { passive: true });
+      window.addEventListener('pointerup', this.onPillPointerUp, { capture: true, passive: true });
       window.addEventListener('pointercancel', this.onPillPointerUp, { passive: true });
       window.addEventListener('blur', this.onPillPointerUp, { passive: true });
 
@@ -1766,6 +1797,163 @@
         this.ensureLoop();
       };
       this.playerEl.addEventListener('click', this.onQualityItemClick, true);
+
+      // Intercept Fullscreen "More Videos" (^) button to open centered vertical Liquid Glass modal with Droplet Morph!
+      this.moreVideosPanel = null;
+      this.onMoreVideosClick = (e) => {
+        if (this.disposed || !currentSettings.enabled) return;
+        const target = e.target;
+        if (!target || typeof target.closest !== 'function') return;
+        const isFs = Boolean(document.fullscreenElement || this.playerEl.classList.contains('ytp-fullscreen'));
+        if (!isFs) return;
+        const expandBtn = target.closest('.ytp-fullscreen-grid-expand-button, .ytp-fullscreen-grid-button');
+        if (expandBtn && this.playerEl.contains(expandBtn)) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          this.toggleMoreVideosModal(expandBtn);
+          return;
+        }
+        // Ghi nhận toạ độ nút vừa bấm trong thanh Tương tác Fullscreen (Share / Ask Gemini / ...) để giọt kính bung từ đúng nút đó!
+        const qaBtn = target.closest('.ytp-fullscreen-quick-actions button, .ytp-fullscreen-quick-actions [role="button"], .ytp-quick-actions-bar button, .ytp-quick-actions-bar [role="button"]');
+        if (qaBtn && this.playerEl.contains(qaBtn)) {
+          const qr = qaBtn.getBoundingClientRect();
+          if (qr.width >= 10 && qr.height >= 10) {
+            this.lastQuickActionOrigin = {
+              left: qr.left,
+              top: qr.top,
+              width: qr.width,
+              height: qr.height,
+              ts: performance.now()
+            };
+          }
+          this.wakeFromSleep();
+          this.markDirty(48);
+          this.ensureLoop();
+        }
+        if (this.moreVideosPanel && this.moreVideosPanel.isConnected && !this.moreVideosPanel.contains(target)) {
+          // Chặn click xuyên xuống video để đóng hộp Video khác không làm phát/tạm dừng video!
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          this.closeMoreVideosModal(false);
+        }
+      };
+      this.playerEl.addEventListener('click', this.onMoreVideosClick, true);
+
+      // Chặn cuộn chuột xuống trong Fullscreen để mở lưới video mặc định của YouTube
+      // ĐỒNG THỜI truyền xung lực lò xo nẩy dọc (overscroll) lên toàn bộ hộp kính khi lăn chuột!
+      this.onFullscreenWheel = (e) => {
+        if (this.disposed || !currentSettings.enabled) return;
+        const isFs = Boolean(document.fullscreenElement || this.playerEl.classList.contains('ytp-fullscreen'));
+        if (!isFs) return;
+        const t = e.target;
+        const dy = e.deltaY || 0;
+
+        // 1. Nếu đang lăn chuột trong popup đang mở (Settings / More Videos / Replies / Gemini AI / Share / Overflow):
+        const settingsEl = this.playerEl.querySelector('.ytp-popup.ytp-settings-menu');
+        const openPopup =
+          (settingsEl && settingsEl.style.display !== 'none' && t && settingsEl.contains(t))
+            ? settingsEl
+            : (this.activeContextEl && this.activeContextEl.isConnected && t && this.activeContextEl.contains(t) ? this.activeContextEl : null);
+
+        if (openPopup) {
+          // Tìm vùng cuộn dọc thật bên trong popup
+          let scroller = null;
+          let cur = t;
+          while (cur && cur !== openPopup.parentElement) {
+            if (cur.scrollHeight > cur.clientHeight + 2) {
+              const oy = window.getComputedStyle(cur).overflowY;
+              if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
+                scroller = cur;
+                break;
+              }
+            }
+            if (cur === openPopup) break;
+            cur = cur.parentElement;
+          }
+          const dir = dy > 0 ? 1 : -1;
+          if (scroller) {
+            const atTop = scroller.scrollTop <= 2;
+            const atBottom = (scroller.scrollTop + scroller.clientHeight) >= (scroller.scrollHeight - 2);
+            if ((dir < 0 && !atTop) || (dir > 0 && !atBottom)) {
+              // Cho phép cuộn mượt bên trong popup nhưng chặn lọt ra YouTube fullscreen grid!
+              e.stopPropagation();
+              e.stopImmediatePropagation();
+              return;
+            }
+          }
+          // Đã kịch đầu/đáy hoặc popup không cuộn được -> chạy hiệu ứng nẩy lò xo overscroll cho popup!
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          const sp = this.getOrCreateSpring(openPopup);
+          const pushDir = -dir;
+          const mag = Math.min(1.5, Math.max(0.45, Math.abs(dy) / 85));
+          sp.vty = Math.max(-360, Math.min(360, sp.vty + pushDir * 135 * mag));
+          sp.ty = Math.max(-24, Math.min(24, sp.ty + pushDir * 4.5 * mag));
+          sp.vsy = Math.min(1.6, sp.vsy + 0.42 * mag);
+          sp.sy = Math.min(0.11, sp.sy + 0.018 * mag);
+          sp.vsx = Math.max(-0.9, sp.vsx - 0.16 * mag);
+          sp.sx = Math.max(-0.05, sp.sx - 0.007 * mag);
+          sp.vrx = Math.max(-160, Math.min(160, sp.vrx - pushDir * 48 * mag));
+          playGlassHaptic('overscroll', pushDir);
+          if (this.isSleeping) this.wakeFromSleep();
+          this.markDirty(36);
+          this.ensureLoop();
+          return;
+        }
+
+        // 2. Đang lăn chuột trên màn hình Fullscreen: chặn lưới video mặc định + đẩy lò xo nẩy dọc toàn bộ các hộp kính!
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        if (!dy) return;
+        const pushDir = dy > 0 ? -1 : 1;
+        const mag = Math.min(1.35, Math.max(0.42, Math.abs(dy) / 90));
+        const pillNodes = this.playerEl.querySelectorAll('[data-yt-lg-pill="1"], .yt-lg-center-btn');
+        for (let i = 0; i < pillNodes.length; i++) {
+          const el = pillNodes[i];
+          if (!el || !el.isConnected) continue;
+          const sp = this.getOrCreateSpring(el);
+          if (sp.pressed || sp.detached) continue;
+          sp.vty = Math.max(-280, Math.min(280, sp.vty + pushDir * 115 * mag));
+          sp.ty = Math.max(-18, Math.min(18, sp.ty + pushDir * 3.6 * mag));
+          sp.vsy = Math.min(1.2, sp.vsy + 0.28 * mag);
+          sp.vsx = Math.max(-0.7, sp.vsx - 0.12 * mag);
+        }
+        playGlassHaptic('overscroll', pushDir);
+        if (this.isSleeping) this.wakeFromSleep();
+        this.markDirty(32);
+        this.ensureLoop();
+      };
+      window.addEventListener('wheel', this.onFullscreenWheel, { capture: true, passive: false });
+
+      this.onMoreVideosKeyDown = (e) => {
+        if (this.disposed || !currentSettings.enabled) return;
+        const isFs = Boolean(document.fullscreenElement || this.playerEl.classList.contains('ytp-fullscreen'));
+        if (e.key === 'Escape' && this.moreVideosPanel && this.moreVideosPanel.isConnected) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          this.closeMoreVideosModal(false);
+          return;
+        }
+        if (!isFs) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const ae = document.activeElement;
+        if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) return;
+        if (e.code === 'KeyV') {
+          const expandBtn = this.playerEl.querySelector('.ytp-fullscreen-grid-expand-button, .ytp-fullscreen-grid-button');
+          if (expandBtn) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            this.toggleMoreVideosModal(expandBtn);
+          }
+        }
+      };
+      document.addEventListener('keydown', this.onMoreVideosKeyDown, true);
 
       // Fix YouTube's notorious bug where right-clicking the video randomly opens Chrome's native video menu
       // instead of YouTube's custom .ytp-contextmenu (still allows native Chrome menu on 2nd right-click or Shift+Right-Click!)
@@ -2511,6 +2699,9 @@
         this.lastPopupGeometrySig = '';
         this.lastCanvasBoxSig = '';
         if (ev && ev.type === 'fullscreenchange') {
+          if (!document.fullscreenElement && this.moreVideosPanel) {
+            this.closeMoreVideosModal(true);
+          }
           this.schedulePlayerSizeResync(true);
         }
         if (document.hidden) {
@@ -2628,6 +2819,7 @@
         this.hasSyncedSplitMode = true;
         this.playerEl.classList.toggle('yt-lg-split-right', nextSplit);
         this.syncSplitSettingsButton();
+        this.syncFullscreenMoreVideosButton();
         this.applyCustomLayout(true);
         if (animateSplitTransition) {
           this.animateRightControlsModeChange(nextSplit, splitBeforeRects, splitBeforeBarRect);
@@ -2685,6 +2877,7 @@
         this.wasFineScrubbing = false;
         this.destroyVolumeBoost(true);
         this.syncSplitSettingsButton(true);
+        this.syncFullscreenMoreVideosButton(true);
         this.playerEl.style.removeProperty('--yt-lg-ui-opacity');
         this.playerEl.style.removeProperty('--yt-lg-ui-blend');
         this.playerEl.style.removeProperty('--yt-lg-sub-scale');
@@ -2701,6 +2894,7 @@
         this.destroyPopupOverlay();
         this.destroyPinButton();
       this.syncSplitSettingsButton(true);
+      this.syncFullscreenMoreVideosButton(true);
       this.resetPinnedWatermark();
         this.clearTags();
         this.isSleeping = false;
@@ -2839,10 +3033,14 @@
     }
 
     ensureContextCanvas(ctxEl) {
-      const targetParent = (ctxEl && ctxEl.parentNode) || document.body;
+      const isExtPopup = Boolean(ctxEl && ctxEl.classList && ctxEl.classList.contains('yt-lg-ext-glass-popup'));
+      const targetParent = isExtPopup
+        ? (document.fullscreenElement || document.body)
+        : ((ctxEl && ctxEl.parentNode) || document.body);
+      const refNode = isExtPopup ? null : (ctxEl || null);
       if (this.contextCanvas && this.contextRenderer) {
         if (this.contextCanvas.parentNode !== targetParent) {
-          targetParent.insertBefore(this.contextCanvas, ctxEl || null);
+          targetParent.insertBefore(this.contextCanvas, refNode);
         }
         return true;
       }
@@ -2850,7 +3048,7 @@
       this.contextCanvas = document.createElement('canvas');
       this.contextCanvas.className = 'yt-lg-context-canvas';
       this.contextCanvas.setAttribute('aria-hidden', 'true');
-      targetParent.insertBefore(this.contextCanvas, ctxEl || null);
+      targetParent.insertBefore(this.contextCanvas, refNode);
 
       try {
         this.contextRenderer = createLiquidGlassRenderer(this.contextCanvas);
@@ -3807,50 +4005,13 @@
         return { pills: [], active: false };
       }
 
-      const appendDanmakuToastPill = (targetPills) => {
-        let toastEl = this.cachedToastEl;
-        if (!toastEl || !toastEl.isConnected) {
-          toastEl = this.playerEl.querySelector('.ytdm-toast');
-          this.cachedToastEl = toastEl || null;
-        }
-        if (!toastEl) return false;
-        const isShown = toastEl.classList.contains('show');
-        if (isShown) {
-          this.toastFadeUntil = now + 380;
-        } else if (!this.toastFadeUntil || now > this.toastFadeUntil) {
-          return false;
-        }
-        const op = isShown ? 1 : Number.parseFloat(window.getComputedStyle(toastEl).opacity);
-        if (!Number.isFinite(op) || op <= 0.02) return false;
-        const tr = toastEl.getBoundingClientRect();
-        if (tr.width < 12 || tr.height < 10) return false;
-        const rPill = Math.min(tr.height * 0.5, 20);
-        targetPills.push({
-          el: toastEl,
-          isCaption: true,
-          left: tr.left,
-          top: tr.top,
-          width: tr.width,
-          height: tr.height,
-          scaleX: 1,
-          scaleY: 1,
-          borderRadius: rPill,
-          customRadius: rPill,
-          customAlpha: Math.max(0, Math.min(1, op)),
-          clickPulse: 0
-        });
-        return op > 0.02 && op < 0.99;
-      };
-
       this.ensureCaptionObserver();
       const capContainer = (this.captionObservedNode && this.captionObservedNode.isConnected)
         ? this.captionObservedNode
         : this.playerEl.querySelector('.ytp-caption-window-container');
       if (!capContainer || (capContainer.childElementCount === 0 && this.captionSlots.length === 0)) {
         if (!capContainer && this.captionSlots.length > 0) this.clearCaptionStates();
-        const toastPills = [];
-        const toastAnim = appendDanmakuToastPill(toastPills);
-        return { pills: toastPills, active: toastAnim };
+        return { pills: [], active: false };
       }
 
       const windows = capContainer.querySelectorAll('.caption-window');
@@ -4173,8 +4334,6 @@
       // Prune stale unused slots older than 550ms
       this.captionSlots = this.captionSlots.filter((st) => usedSlots.has(st) || (now - st.lastSeenMs < 550));
 
-      if (appendDanmakuToastPill(pills)) anyAnimating = true;
-
       return { pills, active: anyAnimating };
     }
 
@@ -4212,7 +4371,7 @@
       let pRect = null;
       for (let i = 0; i < ctxCands.length; i++) {
         const cand = ctxCands[i];
-        if (!cand || cand.style.display === 'none') continue;
+        if (!cand || cand.style.display === 'none' || cand.classList.contains('yt-lg-mv-closing')) continue;
         const cs = window.getComputedStyle(cand);
         if (
           cs.display === 'none' ||
@@ -4255,7 +4414,936 @@
       }
       if (!contextEl && danmakuFallback) contextEl = danmakuFallback;
 
+      // 3. Fullscreen Quick Actions Popups: Hỏi AI Gemini / Bình luận (engagement panel), Trò chuyện trực tiếp (Live Chat / Công chiếu), Chia sẻ, & Menu 3 chấm (...)
+      const isFsNow = Boolean(document.fullscreenElement || this.playerEl.classList.contains('ytp-fullscreen'));
+      let fsAiOpen = false;
+      const qaHostEl = this.playerEl.querySelector('.ytp-fullscreen-quick-actions, .ytp-quick-actions-bar');
+      if (isFsNow) {
+        let sidePanel = document.querySelector(
+          'ytd-engagement-panel-section-list-renderer[visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED"]'
+        );
+        let isLiveChatPanel = false;
+        if (!sidePanel) {
+          // Không dùng offsetWidth để kiểm tra Live Chat đang mở hay đóng (tránh vòng lặp co giật khi đổi layout!),
+          // chỉ kiểm tra thuộc tính DOM :not([collapsed]) và display !== 'none' + tồn tại iframe chat đang hiển thị!
+          const liveChat = document.querySelector('ytd-live-chat-frame:not([collapsed])');
+          if (liveChat && !liveChat.hidden) {
+            const lcs = window.getComputedStyle(liveChat);
+            const chatParent = liveChat.parentElement;
+            const pcs = chatParent ? window.getComputedStyle(chatParent) : null;
+            if (
+              lcs.display !== 'none' &&
+              lcs.visibility !== 'hidden' &&
+              (!pcs || (pcs.display !== 'none' && pcs.visibility !== 'hidden'))
+            ) {
+              sidePanel = liveChat;
+              isLiveChatPanel = true;
+            }
+          }
+        }
+        if (sidePanel) {
+          fsAiOpen = true;
+          sidePanel.classList.add('yt-lg-ext-glass-popup', 'yt-lg-fs-ai-panel');
+          if (isLiveChatPanel) {
+            this.syncLiveChatIframeGlass(sidePanel, true);
+          }
+          if (qaHostEl) qaHostEl.classList.add('yt-lg-qa-morphed-hidden');
+          // Luôn lưu khung hình sống của hộp bên phải để khi bấm X đóng -> thu giọt lò xo về đúng thanh Tương tác!
+          const air = sidePanel.getBoundingClientRect();
+          if (air.width >= 140 && air.height >= 140) {
+            this.lastFsAiBox = { left: air.left, top: air.top, width: air.width, height: air.height, borderRadius: 22 };
+          }
+          // Chuyển các thẻ gợi ý nền đen đặc & bong bóng tin nhắn người gửi nền trắng đặc sang kính trong suốt + chữ trắng (chỉ Gemini AI)
+          const nowAiPolish = performance.now();
+          if (!isLiveChatPanel && (!this.lastAiPolishMs || nowAiPolish - this.lastAiPolishMs > 260)) {
+            this.lastAiPolishMs = nowAiPolish;
+            const nodes = sidePanel.querySelectorAll('button, [role="button"], div, span');
+            for (let ni = 0; ni < nodes.length; ni++) {
+              const nd = nodes[ni];
+              if (!nd || nd.dataset.ytLgAiStyled) continue;
+              if (nd.offsetWidth < 70 || nd.offsetHeight < 24 || nd.offsetHeight > 120) continue;
+              const bg = window.getComputedStyle(nd).backgroundColor;
+              if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') continue;
+              const m = bg.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)/);
+              if (!m) continue;
+              const r = +m[1];
+              const g = +m[2];
+              const b = +m[3];
+              const a = m[4] == null ? 1 : +m[4];
+              if (a < 0.72) continue;
+              if (r > 210 && g > 210 && b > 210) {
+                nd.dataset.ytLgAiStyled = 'bubble';
+                nd.classList.add('yt-lg-ai-user-bubble');
+              } else if (r < 58 && g < 58 && b < 58) {
+                nd.dataset.ytLgAiStyled = 'card';
+                nd.classList.add('yt-lg-ai-glass-card');
+              }
+            }
+          }
+          if (!contextEl) {
+            if (!sidePanel.dataset.ytdmOriginRect) {
+              // Bung giọt kính trực tiếp từ chính thanh Tương tác Fullscreen!
+              const qaOrigin = this.lastQuickActionsPillRect
+                ? { ...this.lastQuickActionsPillRect, ts: performance.now() }
+                : (this.lastQuickActionOrigin && (performance.now() - this.lastQuickActionOrigin.ts) < 2200 ? this.lastQuickActionOrigin : null);
+              if (qaOrigin) {
+                sidePanel.dataset.ytdmOriginRect = JSON.stringify(qaOrigin);
+              }
+            }
+            contextEl = sidePanel;
+          }
+        }
+        if (!isLiveChatPanel) {
+          const liveChatHidden = document.querySelector('ytd-live-chat-frame.yt-lg-fs-ai-panel');
+          if (liveChatHidden) this.syncLiveChatIframeGlass(liveChatHidden, false);
+        }
+        if (!contextEl) {
+          const shareDlg = document.querySelector('ytd-popup-container tp-yt-paper-dialog:not([aria-hidden="true"])');
+          if (shareDlg && shareDlg.style.display !== 'none' && shareDlg.offsetWidth >= 140 && shareDlg.offsetHeight >= 100) {
+            const scs = window.getComputedStyle(shareDlg);
+            if (scs.display !== 'none' && scs.visibility !== 'hidden') {
+              shareDlg.classList.add('yt-lg-ext-glass-popup', 'yt-lg-fs-share-dialog');
+              if (this.lastQuickActionOrigin && !shareDlg.dataset.ytdmOriginRect && (performance.now() - this.lastQuickActionOrigin.ts) < 2200) {
+                shareDlg.dataset.ytdmOriginRect = JSON.stringify(this.lastQuickActionOrigin);
+              }
+              contextEl = shareDlg;
+            }
+          }
+        }
+        if (!contextEl) {
+          const dd = document.querySelector('ytd-popup-container tp-yt-iron-dropdown:not([aria-hidden="true"])');
+          if (dd && dd.style.display !== 'none') {
+            const dcs = window.getComputedStyle(dd);
+            if (dcs.display !== 'none' && dcs.visibility !== 'hidden') {
+              const menuBox = dd.querySelector('ytd-menu-popup-renderer, yt-sheet-view-model, .yt-sheet-view-model-wiz, tp-yt-paper-listbox') || dd;
+              if (menuBox && menuBox.offsetWidth >= 80 && menuBox.offsetHeight >= 40) {
+                menuBox.classList.add('yt-lg-ext-glass-popup', 'yt-lg-fs-overflow-menu');
+                if (this.lastQuickActionOrigin && !menuBox.dataset.ytdmOriginRect && (performance.now() - this.lastQuickActionOrigin.ts) < 2200) {
+                  menuBox.dataset.ytdmOriginRect = JSON.stringify(this.lastQuickActionOrigin);
+                }
+                contextEl = menuBox;
+              }
+            }
+          }
+        }
+      }
+      if (!isFsNow) {
+        const liveChatOut = document.querySelector('ytd-live-chat-frame.yt-lg-fs-ai-panel');
+        if (liveChatOut) this.syncLiveChatIframeGlass(liveChatOut, false);
+      }
+      // Khi hộp bên phải (Gemini AI / Bình luận / Trò chuyện trực tiếp) vừa bấm X đóng lại -> chạy animation giọt kính lò xo thu ngược về đúng thanh Tương tác!
+      if (this.wasFsAiOpen && !fsAiOpen) {
+        this.wasFsAiOpen = false;
+        const stalePanels = document.querySelectorAll('.yt-lg-fs-ai-panel');
+        for (const spEl of stalePanels) {
+          delete spEl.dataset.ytdmOriginRect;
+        }
+        if (isFsNow && this.lastFsAiBox && this.lastQuickActionsPillRect && !this.closingMoreVideos) {
+          this.beginGeminiAiClose(this.lastFsAiBox, this.lastQuickActionsPillRect, qaHostEl);
+        } else if (qaHostEl) {
+          qaHostEl.classList.remove('yt-lg-qa-morphed-hidden');
+        }
+      } else if (fsAiOpen) {
+        this.wasFsAiOpen = true;
+      } else if (!this.closingMoreVideos && qaHostEl && qaHostEl.classList.contains('yt-lg-qa-morphed-hidden')) {
+        qaHostEl.classList.remove('yt-lg-qa-morphed-hidden');
+      }
+      document.documentElement.classList.toggle('yt-lg-fs-ai-overlay', fsAiOpen);
+
       return { settingsEl, contextEl };
+    }
+
+    /* Làm trong suốt nền bên trong same-origin iframe#chatframe của Live Chat / Phát lại cuộc trò chuyện trực tiếp
+       khi đang mở dạng kính nổi trong Fullscreen (tự khôi phục nguyên bản khi thoát Fullscreen!) */
+    syncLiveChatIframeGlass(liveChatEl, active) {
+      if (!liveChatEl) return;
+      const iframe = liveChatEl.querySelector('iframe#chatframe, iframe');
+      if (!iframe) return;
+      const applyToDoc = () => {
+        try {
+          const doc = iframe.contentDocument;
+          if (!doc || !doc.documentElement) return;
+          if (active) {
+            if (!doc.getElementById('yt-lg-live-chat-glass-css') && doc.head) {
+              const st = doc.createElement('style');
+              st.id = 'yt-lg-live-chat-glass-css';
+              st.textContent = `
+                html.yt-lg-chat-glass,
+                html.yt-lg-chat-glass body,
+                html.yt-lg-chat-glass yt-live-chat-app,
+                html.yt-lg-chat-glass yt-live-chat-renderer,
+                html.yt-lg-chat-glass yt-live-chat-header-renderer,
+                html.yt-lg-chat-glass yt-live-chat-item-list-renderer,
+                html.yt-lg-chat-glass yt-live-chat-message-input-renderer,
+                html.yt-lg-chat-glass yt-live-chat-restricted-participation-renderer,
+                html.yt-lg-chat-glass #chat-messages,
+                html.yt-lg-chat-glass #panel-pages,
+                html.yt-lg-chat-glass #contents,
+                html.yt-lg-chat-glass #item-scroller,
+                html.yt-lg-chat-glass #ticker,
+                html.yt-lg-chat-glass #input-panel,
+                html.yt-lg-chat-glass #top,
+                html.yt-lg-chat-glass #separator {
+                  background: transparent !important;
+                  background-color: transparent !important;
+                }
+                html.yt-lg-chat-glass yt-live-chat-header-renderer {
+                  border-bottom: 1px solid rgba(255, 255, 255, 0.14) !important;
+                }
+                html.yt-lg-chat-glass #input-panel {
+                  border-top: 1px solid rgba(255, 255, 255, 0.14) !important;
+                }
+                html.yt-lg-chat-glass yt-live-chat-text-message-renderer {
+                  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55) !important;
+                }
+                html.yt-lg-chat-glass #input.yt-live-chat-text-input-field-renderer {
+                  color: #ffffff !important;
+                }
+              `;
+              doc.head.appendChild(st);
+            }
+            doc.documentElement.classList.add('yt-lg-chat-glass');
+            // Cầu nối sự kiện kéo giãn (drag-stretch + 3D tilt) & lăn chuột nẩy overscroll từ same-origin iframe#chatframe!
+            if (!doc.documentElement.dataset.ytLgInputBridged) {
+              doc.documentElement.dataset.ytLgInputBridged = '1';
+              const win = iframe.contentWindow;
+              const toParentCoords = (ev) => {
+                const ir = iframe.getBoundingClientRect();
+                return { x: ir.left + (ev.clientX || 0), y: ir.top + (ev.clientY || 0) };
+              };
+              let iframeDragSuppressUntil = 0;
+
+              doc.addEventListener('pointerdown', (ev) => {
+                if (!doc.documentElement.classList.contains('yt-lg-chat-glass') || ev.button !== 0) return;
+                const tgt = ev.target;
+                if (tgt && typeof tgt.closest === 'function' && tgt.closest('input, textarea, [contenteditable="true"]')) return;
+                const pt = toParentCoords(ev);
+                this.onPillPointerDown({
+                  button: 0,
+                  clientX: pt.x,
+                  clientY: pt.y,
+                  target: liveChatEl,
+                  preventDefault: () => ev.preventDefault(),
+                  stopPropagation: () => ev.stopPropagation(),
+                  stopImmediatePropagation: () => ev.stopImmediatePropagation()
+                });
+              }, true);
+
+              if (win) {
+                win.addEventListener('pointermove', (ev) => {
+                  if (!this.pressedPillEl || this.pressedPillEl !== liveChatEl) return;
+                  const pt = toParentCoords(ev);
+                  this.onPillPointerMove({
+                    clientX: pt.x,
+                    clientY: pt.y,
+                    target: liveChatEl
+                  });
+                }, { passive: true });
+
+                const onIframeUp = (ev) => {
+                  if (!this.pressedPillEl || this.pressedPillEl !== liveChatEl) return;
+                  const sp = this.pillSprings.get(liveChatEl);
+                  if (sp && sp.dragDist > 6) {
+                    iframeDragSuppressUntil = performance.now() + 260;
+                  }
+                  const pt = toParentCoords(ev);
+                  this.onPillPointerUp({
+                    type: ev.type,
+                    clientX: pt.x,
+                    clientY: pt.y,
+                    stopPropagation: () => ev.stopPropagation(),
+                    stopImmediatePropagation: () => ev.stopImmediatePropagation()
+                  });
+                };
+                win.addEventListener('pointerup', onIframeUp, { capture: true, passive: true });
+                win.addEventListener('pointercancel', onIframeUp, { passive: true });
+              }
+
+              doc.addEventListener('click', (ev) => {
+                if (iframeDragSuppressUntil && performance.now() < iframeDragSuppressUntil) {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  ev.stopImmediatePropagation();
+                }
+              }, true);
+
+              doc.addEventListener('wheel', (ev) => {
+                if (!doc.documentElement.classList.contains('yt-lg-chat-glass') || !ev.deltaY) return;
+                const dy = ev.deltaY;
+                const dir = dy > 0 ? 1 : -1;
+                let scroller = null;
+                let cur = ev.target;
+                while (cur && cur !== doc.documentElement) {
+                  if (cur.scrollHeight > cur.clientHeight + 2) {
+                    const oy = (iframe.contentWindow || window).getComputedStyle(cur).overflowY;
+                    if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') {
+                      scroller = cur;
+                      break;
+                    }
+                  }
+                  cur = cur.parentElement;
+                }
+                if (scroller) {
+                  const atTop = scroller.scrollTop <= 2;
+                  const atBottom = (scroller.scrollTop + scroller.clientHeight) >= (scroller.scrollHeight - 2);
+                  if ((dir < 0 && !atTop) || (dir > 0 && !atBottom)) return;
+                }
+                ev.preventDefault();
+                const sp = this.getOrCreateSpring(liveChatEl);
+                const pushDir = -dir;
+                const mag = Math.min(1.5, Math.max(0.45, Math.abs(dy) / 85));
+                sp.vty = Math.max(-360, Math.min(360, sp.vty + pushDir * 135 * mag));
+                sp.ty = Math.max(-24, Math.min(24, sp.ty + pushDir * 4.5 * mag));
+                sp.vsy = Math.min(1.6, sp.vsy + 0.42 * mag);
+                sp.sy = Math.min(0.11, sp.sy + 0.018 * mag);
+                sp.vsx = Math.max(-0.9, sp.vsx - 0.16 * mag);
+                sp.sx = Math.max(-0.05, sp.sx - 0.007 * mag);
+                sp.vrx = Math.max(-160, Math.min(160, sp.vrx - pushDir * 48 * mag));
+                playGlassHaptic('overscroll', pushDir);
+                if (this.isSleeping) this.wakeFromSleep();
+                this.markDirty(36);
+                this.ensureLoop();
+              }, { capture: true, passive: false });
+            }
+          } else {
+            doc.documentElement.classList.remove('yt-lg-chat-glass');
+          }
+        } catch (_err) { /* ignore cross-origin or transient about:blank */ }
+      };
+      applyToDoc();
+      if (active && !iframe.dataset.ytLgChatBound) {
+        iframe.dataset.ytLgChatBound = '1';
+        iframe.addEventListener('load', () => {
+          if (document.documentElement.classList.contains('yt-lg-fs-ai-overlay')) {
+            applyToDoc();
+          }
+        });
+      }
+    }
+
+    /* Harvest recommended videos from YouTube's live DOM for the Fullscreen centered More Videos modal */
+    collectRecommendedVideos() {
+      const seen = new Set();
+      const out = [];
+      const curVid = new URLSearchParams(window.location.search).get('v') || '';
+      const addItem = (href, title, channel, meta, dur, thumb, linkEl) => {
+        if (!href || !title) return;
+        let vid = '';
+        try {
+          const u = new URL(href, window.location.origin);
+          vid = u.searchParams.get('v') || u.pathname;
+        } catch (_err) {
+          vid = href;
+        }
+        if (!vid || vid === curVid || seen.has(vid)) return;
+        seen.add(vid);
+        let imgSrc = thumb || '';
+        if ((!imgSrc || imgSrc.startsWith('data:')) && /^[a-zA-Z0-9_-]{11}$/.test(vid)) {
+          imgSrc = `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+        }
+        out.push({
+          href,
+          title: title.replace(/\s+/g, ' ').trim(),
+          channel: (channel || '').replace(/\s+/g, ' ').trim(),
+          meta: (meta || '').replace(/\s+/g, ' ').trim(),
+          dur: (dur || '').replace(/\s+/g, ' ').trim(),
+          thumb: imgSrc,
+          linkEl: linkEl || null
+        });
+      };
+
+      const selectors = [
+        '#secondary yt-lockup-view-model',
+        '#secondary ytd-compact-video-renderer',
+        'ytd-watch-next-secondary-results-renderer yt-lockup-view-model',
+        'ytd-watch-next-secondary-results-renderer ytd-compact-video-renderer',
+        '.ytp-fullscreen-grid-stills-container .ytp-modern-videowall-still',
+        '.ytp-videowall-still'
+      ];
+      const nodes = document.querySelectorAll(selectors.join(', '));
+      for (const node of nodes) {
+        if (out.length >= 24) break;
+        const link = node.matches('a[href]')
+          ? node
+          : (node.querySelector('a#thumbnail[href], a.yt-lockup-view-model__content-image[href], a[href*="/watch?v="], a[href*="/shorts/"]'));
+        if (!link) continue;
+        const href = link.getAttribute('href') || link.href;
+        const titleEl = node.querySelector('#video-title, .yt-lockup-metadata-view-model__title, h3 a, .ytp-modern-videowall-still-info-title, .ytp-videowall-still-info-title');
+        const title = (titleEl && (titleEl.textContent || titleEl.getAttribute('title'))) || link.getAttribute('title') || '';
+        const chEl = node.querySelector('#channel-name yt-formatted-string, .yt-content-metadata-view-model__metadata-row:first-child, .ytp-modern-videowall-still-info-author, .ytp-videowall-still-info-author');
+        const metaEl = node.querySelector('#metadata-line, .yt-content-metadata-view-model__metadata-row:nth-child(2), .ytp-modern-videowall-still-info-view-count');
+        const durEl = node.querySelector('ytd-thumbnail-overlay-time-status-renderer #text, .badge-shape-wiz__text, .yt-badge-shape__text, .ytp-modern-videowall-still-info-duration, .ytp-videowall-still-info-duration');
+        const imgEl = node.querySelector('img');
+        const thumb = (imgEl && (imgEl.currentSrc || imgEl.src)) || '';
+        addItem(href, title, chEl ? chEl.textContent : '', metaEl ? metaEl.textContent : '', durEl ? durEl.textContent : '', thumb, link);
+      }
+      return out;
+    }
+
+    computeMoreVideosTargetCircle(anchorBtn) {
+      const saved = this.lastMoreVideosAnchorRect;
+      const pad = currentSettings.shapePaddingPx || 0;
+      const controlsRect = this.chromeControls ? this.chromeControls.getBoundingClientRect() : null;
+      const fallbackH = controlsRect && controlsRect.height >= 28 ? Math.max(36, Math.min(54, controlsRect.height * 0.82)) : 44;
+      let d = saved && saved.d >= 16 ? saved.d : Math.max(12, fallbackH + pad * 2);
+      let cx = saved && Number.isFinite(saved.cx) ? saved.cx : 0;
+      let cy = saved && Number.isFinite(saved.cy) ? saved.cy : 0;
+      if (anchorBtn && anchorBtn.isConnected && typeof anchorBtn.getBoundingClientRect === 'function') {
+        const ar = anchorBtn.getBoundingClientRect();
+        if (ar.width >= 10 && ar.height >= 10) {
+          const glyph = anchorBtn.querySelector(':scope > svg, :scope > img');
+          const gr = glyph ? glyph.getBoundingClientRect() : null;
+          cx = (gr && gr.width >= 8 && gr.width <= ar.width + 2)
+            ? (gr.left + gr.width * 0.5)
+            : (ar.left + ar.width * 0.5);
+          if (!saved || !Number.isFinite(saved.cy)) {
+            cy = ar.top + ar.height * 0.5;
+          }
+          if (!saved || saved.d < 16) {
+            const baseD = Math.max(fallbackH * 0.85, Math.min(fallbackH, Math.max(ar.width, ar.height)));
+            d = Math.max(12, baseD + pad * 2);
+          }
+        }
+      }
+      if (!Number.isFinite(cx) || cx <= 0 || !Number.isFinite(cy) || cy <= 0) {
+        const pr = this.playerEl.getBoundingClientRect();
+        cx = pr.left + pr.width * 0.5;
+        cy = pr.bottom - 28;
+      }
+      return { cx, cy, d, left: cx - d * 0.5, top: cy - d * 0.5, width: d, height: d };
+    }
+
+    openMoreVideosModal(anchorBtn) {
+      if (this.disposed || !this.playerEl) return;
+      if (this.moreVideosPanel && this.moreVideosPanel.isConnected) {
+        this.closeMoreVideosModal(false);
+        return;
+      }
+      // Nếu đang thu gọn giọt nước dở mà bấm mở lại: bắt đúng toạ độ/kích thước giọt đang bay để bung ngược mượt 0ms!
+      let liveReopenRect = null;
+      if (this.closingMoreVideos) {
+        const cm = this.closingMoreVideos;
+        liveReopenRect = {
+          left: cm.cx - cm.w * 0.5,
+          top: cm.cy - cm.h * 0.5,
+          width: cm.w,
+          height: cm.h
+        };
+        if (!anchorBtn && cm.anchorBtn && cm.anchorBtn.isConnected) {
+          anchorBtn = cm.anchorBtn;
+        }
+        this.finishMoreVideosClose(true);
+      }
+      const pRect = this.playerEl.getBoundingClientRect();
+      if (pRect.width < 200 || pRect.height < 200) return;
+
+      const panelW = Math.round(Math.max(360, Math.min(540, pRect.width * 0.42)));
+      const panelH = Math.round(Math.max(340, Math.min(720, pRect.height * 0.74)));
+      const panelL = Math.round((pRect.width - panelW) * 0.5);
+      const panelT = Math.round((pRect.height - panelH) * 0.48);
+
+      const panel = document.createElement('div');
+      panel.className = 'ytp-popup ytp-contextmenu yt-lg-more-videos-panel';
+      panel.style.left = `${panelL}px`;
+      panel.style.top = `${panelT}px`;
+      panel.style.width = `${panelW}px`;
+      panel.style.height = `${panelH}px`;
+
+      if (anchorBtn && typeof anchorBtn.getBoundingClientRect === 'function') {
+        const targetCircle = liveReopenRect || this.computeMoreVideosTargetCircle(anchorBtn);
+        if (targetCircle.width >= 10 && targetCircle.height >= 10) {
+          panel.dataset.ytdmOriginRect = JSON.stringify({
+            left: targetCircle.left,
+            top: targetCircle.top,
+            width: targetCircle.width,
+            height: targetCircle.height,
+            ts: performance.now()
+          });
+        }
+        this.moreVideosAnchorBtn = anchorBtn;
+        anchorBtn.classList.add('yt-lg-mv-anchor-hidden');
+      }
+
+      const header = document.createElement('div');
+      header.className = 'yt-lg-mv-header';
+      const titleEl = document.createElement('div');
+      titleEl.className = 'yt-lg-mv-title';
+      titleEl.textContent = i18nT('moreVideosTitle');
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'yt-lg-mv-close';
+      closeBtn.textContent = '×';
+      closeBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.closeMoreVideosModal(false);
+      });
+      header.append(titleEl, closeBtn);
+
+      const list = document.createElement('div');
+      list.className = 'yt-lg-mv-list';
+      list.addEventListener('wheel', (e) => {
+        e.stopPropagation();
+      }, { passive: true });
+
+      const items = this.collectRecommendedVideos();
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'yt-lg-mv-empty';
+        empty.textContent = i18nT('moreVideosEmpty');
+        list.appendChild(empty);
+      } else {
+        for (const it of items) {
+          const card = document.createElement('a');
+          card.className = 'yt-lg-mv-card';
+          card.href = it.href;
+
+          const thumbWrap = document.createElement('div');
+          thumbWrap.className = 'yt-lg-mv-thumb-wrap';
+          if (it.thumb) {
+            const img = document.createElement('img');
+            img.className = 'yt-lg-mv-thumb';
+            img.src = it.thumb;
+            img.loading = 'lazy';
+            img.alt = '';
+            thumbWrap.appendChild(img);
+          }
+          if (it.dur) {
+            const durSpan = document.createElement('span');
+            durSpan.className = 'yt-lg-mv-dur';
+            durSpan.textContent = it.dur;
+            thumbWrap.appendChild(durSpan);
+          }
+
+          const info = document.createElement('div');
+          info.className = 'yt-lg-mv-info';
+          const vTitle = document.createElement('div');
+          vTitle.className = 'yt-lg-mv-vtitle';
+          vTitle.textContent = it.title;
+          info.appendChild(vTitle);
+          if (it.channel) {
+            const ch = document.createElement('div');
+            ch.className = 'yt-lg-mv-ch';
+            ch.textContent = it.channel;
+            info.appendChild(ch);
+          }
+          if (it.meta) {
+            const mt = document.createElement('div');
+            mt.className = 'yt-lg-mv-meta';
+            mt.textContent = it.meta;
+            info.appendChild(mt);
+          }
+
+          card.append(thumbWrap, info);
+          card.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            this.closeMoreVideosModal(true);
+            if (it.linkEl && it.linkEl.isConnected) {
+              it.linkEl.click();
+            } else {
+              window.location.href = it.href;
+            }
+          });
+          list.appendChild(card);
+        }
+      }
+
+      panel.append(header, list);
+      panel.addEventListener('click', (e) => e.stopPropagation());
+      panel.addEventListener('mousedown', (e) => e.stopPropagation());
+
+      this.moreVideosPanel = panel;
+      this.playerEl.appendChild(panel);
+      this.wakeFromSleep();
+      this.markDirty(36);
+      this.renderFrame(true);
+      this.ensureLoop();
+    }
+
+    finishMoreVideosClose(keepAnchorHidden = false) {
+      const cm = this.closingMoreVideos;
+      this.closingMoreVideos = null;
+      if (!cm) return;
+      if (cm.panel) {
+        this.cancelPopupTransform(cm.panel);
+        if (cm.panel.parentElement) cm.panel.remove();
+      }
+      if (!keepAnchorHidden && cm.anchorBtn && cm.anchorBtn.isConnected) {
+        cm.anchorBtn.classList.remove(cm.hideClass || 'yt-lg-mv-anchor-hidden');
+      }
+      if (this.contextCanvas && !this.activeContextEl) {
+        this.contextCanvas.classList.remove('yt-lg-visible', 'yt-lg-morphing');
+        this.contextCanvas.style.transform = '';
+      }
+      this.lastContextGeometrySig = '';
+      this.wasContextOpen = false;
+      this.lastContextEl = null;
+      this.layoutDirty = true;
+      this.cachedSnapshot = null;
+      this.markDirty(12);
+    }
+
+    beginGeminiAiClose(fromBox, qaRect, qaHostEl) {
+      if (!fromBox || !qaRect) return;
+      const nowMs = performance.now();
+      playGlassHaptic('close', -1);
+      if (qaHostEl && qaHostEl.isConnected) {
+        qaHostEl.classList.add('yt-lg-qa-morphed-hidden');
+      }
+      const startCx = fromBox.left + fromBox.width * 0.5;
+      const startCy = fromBox.top + fromBox.height * 0.5;
+      const minCanvasW = Math.ceil(Math.max(fromBox.width, qaRect.width) + 140);
+      const minCanvasH = Math.ceil(Math.max(fromBox.height, qaRect.height) + 140);
+      this.closingMoreVideos = {
+        isGlassOnly: true,
+        panel: null,
+        anchorBtn: qaHostEl || null,
+        hideClass: 'yt-lg-qa-morphed-hidden',
+        restRect: fromBox,
+        startW: fromBox.width,
+        startH: fromBox.height,
+        startR: fromBox.borderRadius || 22,
+        cx: startCx,
+        cy: startCy,
+        vcx: 0,
+        vcy: 85,
+        w: fromBox.width,
+        h: fromBox.height,
+        vw: 0,
+        vh: 0,
+        targetCx: qaRect.cx,
+        targetCy: qaRect.cy,
+        targetW: qaRect.width,
+        targetH: qaRect.height,
+        targetD: qaRect.height,
+        startMs: nowMs,
+        lastMs: nowMs,
+        fixedW: Math.ceil(minCanvasW / 32) * 32,
+        fixedH: Math.ceil(minCanvasH / 32) * 32,
+        lastCanvasLeft: NaN,
+        lastCanvasTop: NaN,
+        lastCanvasW: 0,
+        lastCanvasH: 0
+      };
+      this.wasContextOpen = false;
+      this.lastContextEl = null;
+      this.wakeFromSleep();
+      this.markDirty(72);
+      this.ensureLoop();
+    }
+
+    closeMoreVideosModal(immediate = false) {
+      const panel = this.moreVideosPanel;
+      const anchorBtn = this.moreVideosAnchorBtn;
+      this.moreVideosPanel = null;
+      this.moreVideosAnchorBtn = null;
+
+      if (immediate) {
+        if (this.closingMoreVideos) {
+          this.finishMoreVideosClose(false);
+        }
+        if (this.contextLiquidMorph && this.contextLiquidMorph.el === panel) {
+          this.cleanupLiquidOpenMorph(this.contextLiquidMorph, true);
+          this.contextLiquidMorph = null;
+        }
+        if (panel && panel.parentElement) panel.remove();
+        if (anchorBtn && anchorBtn.isConnected) {
+          anchorBtn.classList.remove('yt-lg-mv-anchor-hidden');
+        }
+        this.layoutDirty = true;
+        this.cachedSnapshot = null;
+        this.markDirty(12);
+        return;
+      }
+
+      if (!panel || !panel.isConnected) {
+        if (!this.closingMoreVideos && anchorBtn && anchorBtn.isConnected) {
+          anchorBtn.classList.remove('yt-lg-mv-anchor-hidden');
+        }
+        return;
+      }
+
+      // Lấy đúng khung hình sống (nếu bấm đóng giữa chừng lúc đang mở giọt nước -> lấy pose sống không nhảy khung!)
+      let startBox = null;
+      const nowMs = performance.now();
+      const controlsRect = this.chromeControls ? this.chromeControls.getBoundingClientRect() : { height: 48 };
+      const isBigMode = this.playerEl.classList.contains('ytp-big-mode') || controlsRect.height >= 56;
+      const baseRadius = isBigMode ? 24 : 22;
+
+      const prevRec = this.popupAnims.get(panel);
+      if (prevRec) prevRec.effect.setKeyframes([]);
+      else if (panel.style.transform) panel.style.transform = '';
+      const restRect = panel.getBoundingClientRect();
+
+      if (this.contextLiquidMorph && this.contextLiquidMorph.el === panel) {
+        const pose = this.evaluateLiquidOpenMorph(this.contextLiquidMorph, restRect, baseRadius, nowMs);
+        if (pose && !pose.done && pose.box) {
+          startBox = { ...pose.box };
+        }
+        this.cleanupLiquidOpenMorph(this.contextLiquidMorph, true);
+        this.contextLiquidMorph = null;
+      }
+      if (!startBox) {
+        startBox = {
+          left: restRect.left,
+          top: restRect.top,
+          width: restRect.width,
+          height: restRect.height,
+          borderRadius: baseRadius
+        };
+      }
+
+      const target = this.computeMoreVideosTargetCircle(anchorBtn);
+      playGlassHaptic('close', -1);
+
+      panel.classList.add('yt-lg-mv-closing');
+      panel.style.pointerEvents = 'none';
+
+      const startCx = startBox.left + startBox.width * 0.5;
+      const startCy = startBox.top + startBox.height * 0.5;
+      const minCanvasW = Math.ceil(Math.max(startBox.width, target.d) + 140);
+      const minCanvasH = Math.ceil(Math.max(startBox.height, target.d) + 140);
+
+      // Thu gọn thật bằng lò xo vật lý (underdamped spring) + biến hình góc bo tròn thành hình tròn 100%
+      // trên đúng 1 giọt kính WebGL duy nhất — bay xuống nẩy theo hướng bị đẩy về đúng nút ^, không fake!
+      this.closingMoreVideos = {
+        panel,
+        anchorBtn,
+        restRect,
+        startW: startBox.width,
+        startH: startBox.height,
+        startR: startBox.borderRadius || baseRadius,
+        cx: startCx,
+        cy: startCy,
+        vcx: 0,
+        vcy: 75,
+        w: startBox.width,
+        h: startBox.height,
+        vw: 0,
+        vh: 0,
+        targetCx: target.cx,
+        targetCy: target.cy,
+        targetD: target.d,
+        startMs: nowMs,
+        lastMs: nowMs,
+        fixedW: Math.ceil(minCanvasW / 32) * 32,
+        fixedH: Math.ceil(minCanvasH / 32) * 32,
+        lastCanvasLeft: NaN,
+        lastCanvasTop: NaN,
+        lastCanvasW: 0,
+        lastCanvasH: 0
+      };
+      this.wasContextOpen = false;
+      this.lastContextEl = null;
+      this.wakeFromSleep();
+      this.markDirty(72);
+      this.ensureLoop();
+    }
+
+    stepClosingMoreVideos(video, videoRect, dpr, isClearCtx, isBlurCtx, marginPx) {
+      const cm = this.closingMoreVideos;
+      if (!cm) return false;
+      const now = performance.now();
+      const dt = Math.min(0.032, Math.max(0.001, (now - cm.lastMs) / 1000));
+      cm.lastMs = now;
+      const elapsed = now - cm.startMs;
+
+      // Cập nhật tâm nút đích realtime (trường hợp resize)
+      if (!cm.isGlassOnly && cm.anchorBtn && cm.anchorBtn.isConnected) {
+        const liveTarget = this.computeMoreVideosTargetCircle(cm.anchorBtn);
+        cm.targetCx = liveTarget.cx;
+        cm.targetCy = liveTarget.cy;
+        cm.targetD = liveTarget.d;
+      }
+      const targetW = cm.targetW || cm.targetD;
+      const targetH = cm.targetH || cm.targetD;
+
+      // Lò xo vị trí underdamped (zeta ≈ 0.55) -> lao xuống theo quán tính, lố nhẹ theo hướng bị đẩy rồi nẩy ngược lên!
+      const kPos = 290;
+      const dPos = 18.8;
+      cm.vcx += (-kPos * (cm.cx - cm.targetCx) - dPos * cm.vcx) * dt;
+      cm.vcy += (-kPos * (cm.cy - cm.targetCy) - dPos * cm.vcy) * dt;
+      cm.cx += cm.vcx * dt;
+      cm.cy += cm.vcy * dt;
+
+      // Lò xo kích thước siết nhanh hơn lò xo vị trí (kSize = 375) -> hộp thu thành giọt tròn/viên thuốc thật TRƯỚC KHI chạm đáy nẩy!
+      const kSize = 375;
+      const dSize = 24.2;
+      cm.vw += (-kSize * (cm.w - targetW) - dSize * cm.vw) * dt;
+      cm.vh += (-kSize * (cm.h - targetH) - dSize * cm.vh) * dt;
+      cm.w = Math.max(targetW * 0.72, cm.w + cm.vw * dt);
+      cm.h = Math.max(targetH * 0.72, cm.h + cm.vh * dt);
+
+      // Squash & stretch vật lý theo hướng vận tốc & cú nẩy đẩy xuống ở đáy
+      const overshootY = cm.cy - cm.targetCy;
+      const sizeSpan = Math.max(24, Math.max(cm.startW - targetW, cm.startH - targetH));
+      const sizeFrac = Math.max(0, Math.min(1, Math.max(cm.w - targetW, cm.h - targetH) / sizeSpan));
+      const nearCircle = 1 - Math.min(1, sizeFrac * 1.45);
+      // Khi giọt chạm đáy bị đẩy lố xuống (overshootY > 0): ép dẹt ngang nhẹ, bật lên thì vươn dọc nhẹ!
+      const impactSquash = nearCircle * Math.max(-0.14, Math.min(0.18, overshootY * 0.011));
+      const flightStretch = Math.max(-0.08, Math.min(0.14, (cm.vcy / 1600) * (1 - Math.abs(impactSquash) * 3)));
+      const drawW = Math.max(16, cm.w * (1 + impactSquash - flightStretch * 0.45));
+      const drawH = Math.max(16, cm.h * (1 - impactSquash * 0.85 + flightStretch));
+
+      // Biến hình góc bo tròn mượt liên tục từ 22px -> tròn/capsule 100% (min(w, h) * 0.5)
+      const pillR = Math.min(drawW, drawH) * 0.5;
+      const roundMix = 1 - Math.pow(sizeFrac, 0.52);
+      const curR = Math.min(pillR, cm.startR * (1 - roundMix) + pillR * roundMix);
+
+      // Biến dạng giọt nước lỏng (teardrop SDF warp) khi đang lao tốc độ cao
+      const spd = Math.hypot(cm.vcx, cm.vcy);
+      const warpMag = Math.max(0, Math.min(1, (spd - 140) / 1150)) * Math.max(0.18, sizeFrac * 0.95 + 0.15);
+      let warp = null;
+      let warpPad = 0;
+      if (warpMag > 0.025 && spd > 1) {
+        const ux = cm.vcx / spd;
+        const uy = cm.vcy / spd;
+        const shearX = Math.max(-0.36, Math.min(0.36, ux * uy * 0.34 * warpMag));
+        const shearY = Math.max(-0.16, Math.min(0.16, ux * uy * 0.12 * warpMag));
+        const taperY = Math.max(-0.28, Math.min(0.28, uy * 0.24 * warpMag));
+        const taperX = Math.max(-0.18, Math.min(0.18, ux * 0.14 * warpMag));
+        warp = [shearX, shearY, taperY, taperX];
+        warpPad = Math.ceil(Math.max(drawW, drawH) * (Math.abs(shearX) + Math.abs(shearY)) * 0.5 + 18);
+      }
+
+      const box = {
+        left: cm.cx - drawW * 0.5,
+        top: cm.cy - drawH * 0.5,
+        width: drawW,
+        height: drawH,
+        borderRadius: curR
+      };
+
+      // Điều kiện kết thúc: giọt đã nẩy xong và dừng khớp 1:1 với nút/thanh đích
+      const settled =
+        elapsed > 140 &&
+        Math.abs(cm.cx - cm.targetCx) < 0.65 &&
+        Math.abs(cm.cy - cm.targetCy) < 0.65 &&
+        Math.abs(cm.w - targetW) < 0.85 &&
+        Math.abs(cm.h - targetH) < 0.85 &&
+        Math.abs(cm.vcx) < 16 &&
+        Math.abs(cm.vcy) < 16 &&
+        Math.abs(cm.vw) < 18 &&
+        Math.abs(cm.vh) < 18;
+
+      if (settled || elapsed > 760 || (!cm.isGlassOnly && (!cm.panel || !cm.panel.isConnected))) {
+        this.finishMoreVideosClose(false);
+        return true;
+      }
+
+      // Nội dung bên trong hộp tan mượt vào kính lỏng trong ~135ms đầu, cắt theo đúng đường biên giọt nước
+      const contentOpac = Math.max(0, Math.min(1, Math.pow(sizeFrac, 1.25) * (1 - Math.min(1, elapsed / 145))));
+      const contentBlur = (1 - contentOpac) * 5.0;
+
+      if (isBlurCtx && !cm.isGlassOnly && cm.panel) {
+        // Chế độ Standard Blur: biến hình trực tiếp chính hộp panel thành hình tròn thật + lò xo nẩy!
+        const pRect = this.playerEl.getBoundingClientRect();
+        const panel = cm.panel;
+        this.cancelPopupTransform(panel);
+        panel.style.left = `${(box.left - pRect.left).toFixed(2)}px`;
+        panel.style.top = `${(box.top - pRect.top).toFixed(2)}px`;
+        panel.style.width = `${box.width.toFixed(2)}px`;
+        panel.style.height = `${box.height.toFixed(2)}px`;
+        panel.style.setProperty('--yt-lg-morph-r', `${curR.toFixed(2)}px`);
+        panel.style.opacity = '1';
+        panel.style.filter = '';
+        panel.style.removeProperty('clip-path');
+        const kids = panel.children;
+        for (let i = 0; i < kids.length; i++) {
+          const ch = kids[i];
+          if (!ch || ch.nodeType !== 1) continue;
+          ch.style.opacity = contentOpac < 0.005 ? '0' : contentOpac.toFixed(3);
+          ch.style.filter = contentOpac > 0.01 && contentBlur >= 0.4 ? `blur(${contentBlur.toFixed(1)}px)` : '';
+        }
+        if (this.contextCanvas) {
+          this.contextCanvas.classList.remove('yt-lg-visible', 'yt-lg-morphing');
+        }
+      } else {
+        // Chế độ Liquid Glass / Clear (hoặc đóng hộp Gemini AI): dựng trực tiếp giọt kính trên contextCanvas WebGL!
+        const panel = cm.panel;
+        if (panel) {
+          if (contentOpac <= 0.004) {
+            panel.style.opacity = '0';
+            panel.style.filter = '';
+          } else {
+            const rest = cm.restRect;
+            const restCx = rest.left + rest.width * 0.5;
+            const restCy = rest.top + rest.height * 0.5;
+            const sx = drawW / Math.max(1, rest.width);
+            const sy = drawH / Math.max(1, rest.height);
+            const orig = `${(rest.width * 0.5).toFixed(1)}px ${(rest.height * 0.5).toFixed(1)}px`;
+            const tr = `translate3d(${(cm.cx - restCx).toFixed(2)}px, ${(cm.cy - restCy).toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+            this.setPopupTransform(panel, tr, orig);
+            panel.style.setProperty('--yt-lg-morph-r', `${(curR / Math.max(0.22, Math.min(sx, sy))).toFixed(2)}px`);
+            panel.style.setProperty('clip-path', this.buildDropletClipPolygon(box, warp), 'important');
+            panel.style.opacity = contentOpac.toFixed(3);
+            panel.style.filter = contentBlur >= 0.4 ? `blur(${contentBlur.toFixed(1)}px)` : '';
+          }
+        }
+
+        const hasCtxCanvas = this.ensureContextCanvas(panel || (cm.isGlassOnly ? { classList: { contains: () => true } } : null));
+        if (hasCtxCanvas) {
+          this.contextCanvas.style.transform = '';
+          this.contextCanvas.style.zIndex = cm.isGlassOnly ? '2204' : '2019';
+          const needMargin = Math.max(marginPx, warpPad + 14);
+          const reqW = Math.ceil(drawW + needMargin * 2);
+          const reqH = Math.ceil(drawH + needMargin * 2);
+          if (reqW > cm.fixedW) cm.fixedW = Math.ceil(reqW / 32) * 32;
+          if (reqH > cm.fixedH) cm.fixedH = Math.ceil(reqH / 32) * 32;
+          const cLeft = Math.floor(cm.cx - cm.fixedW * 0.5);
+          const cTop = Math.floor(cm.cy - cm.fixedH * 0.5);
+          const cW = cm.fixedW;
+          const cH = cm.fixedH;
+          if (cm.lastCanvasLeft !== cLeft || cm.lastCanvasTop !== cTop || cm.lastCanvasW !== cW || cm.lastCanvasH !== cH) {
+            this.contextCanvas.style.left = `${cLeft}px`;
+            this.contextCanvas.style.top = `${cTop}px`;
+            this.contextCanvas.style.width = `${cW}px`;
+            this.contextCanvas.style.height = `${cH}px`;
+            cm.lastCanvasLeft = cLeft;
+            cm.lastCanvasTop = cTop;
+            cm.lastCanvasW = cW;
+            cm.lastCanvasH = cH;
+          }
+          this.contextCanvas.classList.add('yt-lg-morphing', 'yt-lg-visible');
+          this.lastContextGeometrySig = '';
+          if (isClearCtx || this.contextRenderer.updateSource(video, this.videoFrameId)) {
+            this.contextRenderer.resize(cW, cH, dpr, this.getEffectiveBlurDownscale(), isClearCtx);
+            this.contextRenderer.render({
+              dpr,
+              canvasRect: { left: cLeft, top: cTop, width: cW, height: cH },
+              videoRect,
+              pills: [
+                {
+                  x: box.left - cLeft,
+                  y: box.top - cTop,
+                  width: box.width,
+                  height: box.height,
+                  scaleX: 1,
+                  scaleY: 1,
+                  borderRadius: curR,
+                  customRadius: curR,
+                  warp,
+                  warpPad,
+                  clickPulse: 0
+                }
+              ],
+              pointer: this.pointer,
+              settings: currentSettings
+            });
+          }
+        }
+      }
+
+      return true;
+    }
+
+    toggleMoreVideosModal(anchorBtn) {
+      if (this.moreVideosPanel && this.moreVideosPanel.isConnected) {
+        this.closeMoreVideosModal(false);
+      } else {
+        this.openMoreVideosModal(anchorBtn);
+      }
     }
 
     beginSettingsClose(el) {
@@ -5407,16 +6495,24 @@
           this.cleanupLiquidOpenMorph(this.contextLiquidMorph);
           this.contextLiquidMorph = null;
         }
-        if (this.contextCanvas) {
-          this.contextCanvas.classList.remove('yt-lg-visible', 'yt-lg-morphing');
-          this.contextCanvas.style.transform = '';
+        if (this.closingMoreVideos) {
+          const isClearCtx = currentSettings.glassStyle === 'clear';
+          const isBlurCtx = currentSettings.glassStyle === 'blur';
+          if (this.stepClosingMoreVideos(video, videoRect, dpr, isClearCtx, isBlurCtx, MARGIN_PX)) {
+            changed = true;
+          }
+        } else {
+          if (this.contextCanvas) {
+            this.contextCanvas.classList.remove('yt-lg-visible', 'yt-lg-morphing');
+            this.contextCanvas.style.transform = '';
+          }
+          if (this.contextRenderer && typeof this.contextRenderer.releaseVideoResources === 'function') {
+            this.contextRenderer.releaseVideoResources();
+          }
+          this.lastContextGeometrySig = '';
+          this.wasContextOpen = false;
+          this.lastContextEl = null;
         }
-        if (this.contextRenderer && typeof this.contextRenderer.releaseVideoResources === 'function') {
-          this.contextRenderer.releaseVideoResources();
-        }
-        this.lastContextGeometrySig = '';
-        this.wasContextOpen = false;
-        this.lastContextEl = null;
       } else {
         // Clear any previous-frame transform BEFORE measuring true rest rect r!
         const prevCtxRec = this.popupAnims.get(contextEl);
@@ -5425,7 +6521,10 @@
 
         const r = contextEl.getBoundingClientRect();
         if (r.width >= 16 && r.height >= 16) {
-          const isRepliesPanel = contextEl.classList.contains('ytdm-replies-panel');
+          const isRepliesPanel =
+            contextEl.classList.contains('ytdm-replies-panel') ||
+            contextEl.classList.contains('yt-lg-more-videos-panel') ||
+            contextEl.classList.contains('yt-lg-ext-glass-popup');
           const isDanmakuCtx = contextEl.classList.contains('ytdm-ctx-menu');
 
           // Parse fresh origin metadata (Replies button rect or Right-Click cursor point)
@@ -5585,7 +6684,9 @@
               }
               const cs = window.getComputedStyle(contextEl);
               const ctxZ = Number.parseInt(cs.zIndex, 10);
-              if (Number.isFinite(ctxZ) && ctxZ > 1) {
+              if (contextEl.classList.contains('yt-lg-ext-glass-popup')) {
+                this.contextCanvas.style.zIndex = '2204';
+              } else if (Number.isFinite(ctxZ) && ctxZ > 1) {
                 this.contextCanvas.style.zIndex = String(ctxZ - 1);
               }
               const cb = activeCtxPose.box;
@@ -5658,7 +6759,9 @@
 
               const cs = window.getComputedStyle(contextEl);
               const ctxZ = Number.parseInt(cs.zIndex, 10);
-              if (Number.isFinite(ctxZ) && ctxZ > 1) {
+              if (contextEl.classList.contains('yt-lg-ext-glass-popup')) {
+                this.contextCanvas.style.zIndex = '2204';
+              } else if (Number.isFinite(ctxZ) && ctxZ > 1) {
                 this.contextCanvas.style.zIndex = String(ctxZ - 1);
               }
 
@@ -5984,7 +7087,7 @@
         let height = rect.height;
         let borderRadius = rect.borderRadius;
 
-        if (!isPopup) {
+        if (!isPopup && !(customRect && customRect.keepY)) {
           height = uniformH;
           top = uniformCy - uniformH * 0.5;
 
@@ -6005,6 +7108,8 @@
           }
 
           // Full capsule / true circle roundness so every control shape matches seamlessly
+          borderRadius = Math.min(width, height) * 0.5;
+        } else if (customRect && customRect.keepY) {
           borderRadius = Math.min(width, height) * 0.5;
         }
 
@@ -6156,6 +7261,22 @@
           }
           return;
         }
+        if (cl.contains('ytp-fullscreen-grid-expand-button') || cl.contains('ytp-fullscreen-grid-button')) {
+          const moreVideosOpen = Boolean((this.moreVideosPanel && this.moreVideosPanel.isConnected) || this.closingMoreVideos);
+          if (!moreVideosOpen && !child.classList.contains('yt-lg-mv-anchor-hidden') && isElementVisible(child)) {
+            const prevLen = pills.length;
+            addControlPill(child, 'circle');
+            if (pills.length > prevLen) {
+              const ap = pills[pills.length - 1];
+              this.lastMoreVideosAnchorRect = {
+                cx: ap.left + ap.width * 0.5,
+                cy: ap.top + ap.height * 0.5,
+                d: ap.width
+              };
+            }
+          }
+          return;
+        }
         if (t.rightControls) {
           addControlPill(child, 'circle');
         }
@@ -6168,6 +7289,7 @@
           this.syncSplitSettingsButton(true);
         }
       }
+      this.syncFullscreenMoreVideosButton();
 
       if (leftControls) {
         for (const child of leftControls.children) {
@@ -6193,15 +7315,77 @@
         }
       }
 
+      // 6. Fullscreen Quick Actions pill (Like/Dislike/Share/Ask/...) — nút Video khác (^) đã gia nhập thanh điều khiển!
+      if (this.playerEl.classList.contains('ytp-fullscreen') || document.fullscreenElement) {
+        const qaHost = this.playerEl.querySelector('.ytp-fullscreen-quick-actions, .ytp-quick-actions-bar');
+        const qaMorphed = Boolean(qaHost && qaHost.classList.contains('yt-lg-qa-morphed-hidden'));
+        const qaAutoHidden = Boolean(this.playerEl.classList.contains('ytp-autohide') && !this.controlsExit);
+        if (qaHost && !qaMorphed && !qaAutoHidden && isElementVisible(qaHost)) {
+          // Nâng mọi container tổ tiên (giữa playerEl và qaHost) lên trên .yt-lg-canvas (z-index: 59)
+          // để icon Like/Dislike/Share/Ask/... luôn vẽ TRÊN mặt kính!
+          let anc = qaHost;
+          while (anc && anc !== this.playerEl && anc !== document.body) {
+            if (!anc.classList.contains('ytp-chrome-bottom') && !anc.classList.contains('yt-lg-qa-above')) {
+              anc.classList.add('yt-lg-qa-above');
+              const pos = window.getComputedStyle(anc).position;
+              if (pos === 'static') anc.classList.add('yt-lg-qa-rel');
+            }
+            anc = anc.parentElement;
+          }
+          const qaBtns = Array.from(qaHost.querySelectorAll('button, [role="button"]')).filter((b) => isElementVisible(b));
+          let minL = Infinity;
+          let maxR = -Infinity;
+          let minT = Infinity;
+          let maxB = -Infinity;
+          for (const b of qaBtns) {
+            const br = b.getBoundingClientRect();
+            if (br.width < 12 || br.height < 12) continue;
+            if (br.left < minL) minL = br.left;
+            if (br.right > maxR) maxR = br.right;
+            if (br.top < minT) minT = br.top;
+            if (br.bottom > maxB) maxB = br.bottom;
+            taggedKids.add(b);
+          }
+          if (Number.isFinite(minL) && maxR > minL + 20) {
+            // Đồng bộ chiều cao & khoảng đệm quanh nút 1:1 với thanh điều khiển dưới và nút Cài đặt!
+            const h = uniformH;
+            const cy = (minT + maxB) * 0.5;
+            const prevLen = pills.length;
+            addControlPill(qaHost, 'capsule', {
+              left: minL - 6,
+              top: cy - h * 0.5,
+              width: (maxR - minL) + 12,
+              height: h,
+              borderRadius: h * 0.5,
+              keepY: true
+            });
+            if (pills.length > prevLen) {
+              const qp = pills[pills.length - 1];
+              this.lastQuickActionsPillRect = {
+                left: qp.left,
+                top: qp.top,
+                width: qp.width,
+                height: qp.height,
+                cx: qp.left + qp.width * 0.5,
+                cy: qp.top + qp.height * 0.5,
+                borderRadius: qp.borderRadius
+              };
+            }
+          }
+        }
+      }
+
       // Note: Settings & Right-click context popups are rendered on their own dedicated
       // .yt-lg-popup-canvas (z-index: 61) so they sit cleanly above bottom/center controls!
 
-      // Prevent adjacent control-bar pills (e.g. Prev & Next) from touching/overlapping
+      // Prevent adjacent control-bar pills (e.g. Prev & Next) on the same horizontal row from touching/overlapping
       const barPills = pills.filter((p) => !p.isPopup).sort((a, b) => a.left - b.left);
       const minGap = s.shapePaddingPx <= 0 ? 3 : 1;
       for (let i = 0; i < barPills.length - 1; i++) {
         const cur = barPills[i];
         const next = barPills[i + 1];
+        const sameRow = Math.abs((cur.top + cur.height * 0.5) - (next.top + next.height * 0.5)) < 18;
+        if (!sameRow) continue;
         const overlap = cur.left + cur.width + minGap - next.left;
         if (overlap > 0 && overlap < uniformH * 0.45) {
           const trim = overlap * 0.5;
@@ -6253,6 +7437,54 @@
       }
     }
 
+    /* Khi Fullscreen: đưa nút Video khác (^) gia nhập vào thanh điều khiển (.ytp-right-controls) để không đè lên
+       sóng nhiệt KiraDan ở giữa, đồng thời cho phép kéo thả đổi vị trí (Chỉnh sửa bố cục) & lưu vào hồ sơ! */
+    syncFullscreenMoreVideosButton(forceRestore = false) {
+      if (!this.playerEl || !this.chromeControls) return;
+      const rightControls = this.chromeControls.querySelector('.ytp-right-controls');
+      const leftControls = this.chromeControls.querySelector('.ytp-left-controls');
+      const isFs = Boolean(document.fullscreenElement || this.playerEl.classList.contains('ytp-fullscreen'));
+      const wantDock = !forceRestore && !this.disposed && currentSettings.enabled && isFs && Boolean(rightControls);
+
+      const btn = this.dockedMoreVideosBtn && this.dockedMoreVideosBtn.isConnected
+        ? this.dockedMoreVideosBtn
+        : this.playerEl.querySelector('.ytp-fullscreen-grid-expand-button, .ytp-fullscreen-grid-button');
+      if (!btn) return;
+
+      if (wantDock) {
+        const inBar = btn.parentElement === rightControls || btn.parentElement === leftControls;
+        if (!inBar) {
+          if (!this.moreVideosNativeParent) {
+            this.moreVideosNativeParent = btn.parentElement;
+            this.moreVideosNativeNext = btn.nextSibling;
+          }
+          this.dockedMoreVideosBtn = btn;
+          btn.classList.add('yt-lg-mv-docked');
+          rightControls.insertBefore(btn, rightControls.firstElementChild || null);
+          this.lastAppliedLayoutSig = '';
+          this.layoutDirty = true;
+          this.cachedSnapshot = null;
+          if (!this.isApplyingLayout && !this.detachedDrag) {
+            this.applyCustomLayout(false);
+          }
+        } else if (!btn.classList.contains('yt-lg-mv-docked')) {
+          btn.classList.add('yt-lg-mv-docked');
+          this.dockedMoreVideosBtn = btn;
+        }
+      } else {
+        btn.classList.remove('yt-lg-mv-docked');
+        const inBar = btn.parentElement === rightControls || btn.parentElement === leftControls;
+        if (inBar && this.moreVideosNativeParent && this.moreVideosNativeParent.isConnected) {
+          if (this.moreVideosNativeNext && this.moreVideosNativeNext.parentElement === this.moreVideosNativeParent) {
+            this.moreVideosNativeParent.insertBefore(btn, this.moreVideosNativeNext);
+          } else {
+            this.moreVideosNativeParent.appendChild(btn);
+          }
+        }
+        this.dockedMoreVideosBtn = null;
+      }
+    }
+
     // -------------------------------------------------------------------------
     // iPhone-Style Pull-to-Detach Layout Editor & Center <-> Bottom Play Docking
     // -------------------------------------------------------------------------
@@ -6269,6 +7501,7 @@
       if (cl.contains('ytp-right-controls-left')) return 'rc-left';
       if (cl.contains('ytp-right-controls-right')) return 'rc-right';
       if (cl.contains('ytp-settings-button')) return 'settings';
+      if (cl.contains('ytp-fullscreen-grid-expand-button') || cl.contains('ytp-fullscreen-grid-button')) return 'more-videos';
       if (blockEl.dataset && blockEl.dataset.ytLgToken) return blockEl.dataset.ytLgToken;
       let key = '';
       if (blockEl.id) {
@@ -6533,7 +7766,7 @@
         }
         for (const tok of layout.rightOrder) {
           if (managedChildToken(tok) || !tokenMap.has(tok)) continue;
-          if (!isSplit && !rightOnlyTokens.has(tok) && !tok.startsWith('ext:')) {
+          if (!isSplit && !rightOnlyTokens.has(tok) && tok !== 'more-videos' && !tok.startsWith('ext:')) {
             wantLeft.push(tok);
             continue;
           }
@@ -8703,7 +9936,7 @@
       if (currentSettings.targets.settingsPopup) {
         const settingsPopup = target.closest('.ytp-popup.ytp-settings-menu');
         if (settingsPopup && this.playerEl.contains(settingsPopup)) return settingsPopup;
-        const ctxPopup = target.closest('.ytp-popup.ytp-contextmenu, .ytp-contextmenu');
+        const ctxPopup = target.closest('.ytp-popup.ytp-contextmenu, .ytp-contextmenu, .yt-lg-ext-glass-popup');
         if (ctxPopup && (ctxPopup === this.activeContextEl || this.playerEl.contains(ctxPopup))) {
           return ctxPopup;
         }
@@ -9046,9 +10279,9 @@
         const minScale = sp.popIn ? 0.68 : 0.76;
         const maxScale = (sp.unlock || sp.exiting || sp.reordering || sp.detached) ? 1.55 : 1.22;
         const isLayoutPull = Boolean(sp.pressed && sp.layoutDraggable);
-        const maxTx = (sp.detached || sp.reordering) ? 1800 : ((sp.unlock || sp.exiting) ? 140 : (isLayoutPull ? 64 : 28));
-        const minTy = (sp.detached || sp.reordering) ? -1000 : (sp.popIn ? -54 : ((sp.unlock || sp.exiting) ? -90 : (isLayoutPull ? -56 : -24)));
-        const maxTy = (sp.detached || sp.reordering) ? 1000 : (sp.popIn ? 320 : ((sp.unlock || sp.exiting) ? 140 : (isLayoutPull ? 56 : 24)));
+        const maxTx = (sp.detached || sp.reordering) ? 1800 : ((sp.unlock || sp.exiting) ? 140 : (isLayoutPull ? 64 : 44));
+        const minTy = (sp.detached || sp.reordering) ? -1000 : (sp.popIn ? -54 : ((sp.unlock || sp.exiting) ? -90 : (isLayoutPull ? -56 : -38)));
+        const maxTy = (sp.detached || sp.reordering) ? 1000 : (sp.popIn ? 320 : ((sp.unlock || sp.exiting) ? 140 : (isLayoutPull ? 56 : 38)));
 
         sp.vel += (-k * (sp.scale - sp.target) - d * sp.vel) * dt;
         sp.scale = Math.max(minScale, Math.min(maxScale, sp.scale + sp.vel * dt));
@@ -9396,7 +10629,7 @@
           this.mainPanelExpandedH = 0;
         }
       }
-      const hasOpenPopup = Boolean(openPopups.settingsEl || openPopups.contextEl || this.closingSettings);
+      const hasOpenPopup = Boolean(openPopups.settingsEl || openPopups.contextEl || this.closingSettings || this.closingMoreVideos);
       const controlsHidden = this.isControlsHidden(isMiniplayer, isFineScrubbing);
 
       // Collect Liquid Glass subtitle cards even when controls autohide!
@@ -10198,6 +11431,7 @@
       this.destroyPopupOverlay();
       this.destroyPinButton();
       this.syncSplitSettingsButton(true);
+      this.syncFullscreenMoreVideosButton(true);
       this.resetPinnedWatermark();
       for (const el of Array.from(this.iconWaves.keys())) {
         this.cancelPopupTransform(el);
@@ -10291,7 +11525,9 @@
         document.removeEventListener('pointerdown', this.onPillPointerDown, true);
       }
       if (this.onPillClickSuppress) {
-        document.removeEventListener('click', this.onPillClickSuppress, true);
+        window.removeEventListener('click', this.onPillClickSuppress, true);
+        window.removeEventListener('mouseup', this.onPillClickSuppress, true);
+        window.removeEventListener('tap', this.onPillClickSuppress, true);
       }
       if (this.onPillDragStart) {
         document.removeEventListener('dragstart', this.onPillDragStart, true);
@@ -10300,7 +11536,7 @@
         window.removeEventListener('pointermove', this.onPillPointerMove);
       }
       if (this.onPillPointerUp) {
-        window.removeEventListener('pointerup', this.onPillPointerUp);
+        window.removeEventListener('pointerup', this.onPillPointerUp, true);
         window.removeEventListener('pointercancel', this.onPillPointerUp);
         window.removeEventListener('blur', this.onPillPointerUp);
       }
@@ -10317,6 +11553,16 @@
       if (this.onQualityItemClick) {
         this.playerEl.removeEventListener('click', this.onQualityItemClick, true);
       }
+      if (this.onMoreVideosClick) {
+        this.playerEl.removeEventListener('click', this.onMoreVideosClick, true);
+      }
+      if (this.onFullscreenWheel) {
+        window.removeEventListener('wheel', this.onFullscreenWheel, true);
+      }
+      if (this.onMoreVideosKeyDown) {
+        document.removeEventListener('keydown', this.onMoreVideosKeyDown, true);
+      }
+      this.closeMoreVideosModal(true);
 
       window.removeEventListener('resize', this.onWindowResize);
       if (this.onWindowScroll) window.removeEventListener('scroll', this.onWindowScroll);
