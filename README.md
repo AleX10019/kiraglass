@@ -11,12 +11,24 @@ Chrome / Chromium extension (Manifest V3) that brings an **iOS 27-inspired real-
 
 ---
 
-## What's New in v2.6 / Có gì mới ở v2.6
+## What's New in v2.7 / Có gì mới ở v2.7
+
+- **iOS 27 Recent Videos (App Switcher) + 3D Depth Wind Particles:**
+  - Drag up from the bottom **Home Indicator** and pause briefly (`~90ms`) — or drag up directly on the **Home Screen** — to pull in an iOS 27 overlapping **Recent Videos** deck with frosted `20px` Home blur and **3D depth bokeh particles** whose wind smoothly follows your drag, scroll, and card-dismiss gestures.
+  - **Live Playing Watch Card & Exact Timestamp Resume:** Keeps the currently active Watch window playing live right inside the switcher (while saving exact playback seconds automatically when jumping between recommended videos so tapping any previous card resumes right where you left off and promotes it to the end without deleting later cards).
+  - **Authentic iOS Gestures:** Pull further upward past the hold zone to peel recent cards away one by one before closing to Home; swipe any card upward to dismiss it; swipe once on the bottom Home Indicator inside Recent Videos to tuck the centered card straight back into its Home slot; pulling up on an empty Home Screen triggers realistic elastic tension and auto-releases back to `1.0`.
+- **iOS 27 Flat-2D Genie Bend & Mini-Player PiP Handoff:**
+  - Replaced heavy 3D tilt with an authentic **flat-2D iOS 26/27 Genie Bend** (`0.87–0.92` funnel taper with level horizontal edges).
+  - Swiping back on any Miniplayer-capable video glides it live into YouTube's bottom-right **Mini-Player** while displaying a recessed **`Mini-Player`** placeholder on its Home thumbnail slot — closing the Miniplayer springs the thumbnail right back into its Home slot.
+- **Zero Home Auto-Refresh, Zero Rewind & 120–144fps Polish:**
+  - Permanently disables YouTube's automatic Home recommendation refresh (preserving `history.state.entryTime` cache keys, blocking background `FEwhat_to_watch` `fetch`/`XHR`/`yt-action` reloads & `ytd-browse.data` overwrites while keeping category chips, infinite scroll, and `F5` working normally), and maps the top-left **YouTube Logo** to smooth swipe-back without reloading recommendations.
+  - Exact `MAIN`-world history index tracking guarantees jumping straight back to Home across any number of recommended videos without rewinding; pauses WebGL glass during transitions (`ensureLoop` fix), eliminates per-frame `border-radius` re-clipping, locks exact Home pixel coordinates (`0px` shift), unifies the top masthead + chip gradient, and adds a **non-linear WWDC spring** to the left navigation sidebar.
+
+### Previous Highlights (v2.6)
 
 - **iOS 27 Home Screen ↔ Watch Page Spring Transition:**
-  - Treat YouTube's Home page like an **iOS 27 Home Screen** — clicking any video (including inline hover previews) launches the full Watch page out of its thumbnail with a sub-stepped WWDC harmonic spring, natural 3D `rotateX / rotateY / rotateZ` tilt, asymmetric liquid-droplet corners, and a 16:9 aspect-locked hero crossfade (toggleable in the popup).
-  - **iOS Bottom Home Indicator + `Esc` / `Backspace` Swipe-Back:** Drag up from the bottom Home Indicator pill (or press **`Esc` / `Backspace`**) to shrink the live Watch page back into its original Home thumbnail — even after watching multiple sidebar videos or scrolling into comments — with **zero Home feed reload** and preserved scroll position.
-  - **True Non-Linear Spam Interruption (`120–144fps` Pure GPU):** Interrupt opening mid-air or click any video on Home mid-close for instant mid-air spring reversal with continuous velocity, zero frame jump, and sleek top navbar / category-chip fade gradients.
+  - Treat YouTube's Home page like an **iOS 27 Home Screen** — clicking any video (including inline hover previews) launches the full Watch page out of its thumbnail with a sub-stepped WWDC harmonic spring and a 16:9 aspect-locked hero crossfade (toggleable in the popup).
+  - **iOS Bottom Home Indicator + `Esc` / `Backspace` Swipe-Back:** Drag up from the bottom Home Indicator pill (or press **`Esc` / `Backspace`**) to collapse back to Home with preserved scroll position and non-linear mid-air spam interruption.
 - **Full Liquid Glass Fullscreen Suite (More Videos, Quick Actions, Gemini AI, Comments & Live Chat):**
   - Docked the Fullscreen **`^` (More Videos)** button into the right control bar (draggable in **Arrange layout** and saved in **Profiles**, leaving the middle gap clear for [KiraDan](https://github.com/AleX10019/kiradan)'s heatmap) — clicking blooms a liquid droplet into a centered vertical scrollable video drawer with true WebGL reverse-droplet spring collapse.
   - Brought all 3 glass styles (*Liquid Glass*, *Standard Blur*, *Clear*), elastic drag-stretch with trailing-edge follow, 3D tilt, and wheel overscroll bounce to Fullscreen **Quick Actions**, **Overflow (`...`) / Save to Playlist**, centered **Share**, and right-edge floating **Ask Gemini AI**, **Comments**, and **Live Chat / Premiere Replay** panels (expanding smoothly from Quick Actions without shrinking the `100vw` video while locking accidental fullscreen grid scroll).
@@ -61,7 +73,7 @@ Chrome / Chromium extension (Manifest V3) that brings an **iOS 27-inspired real-
 3. **Keyboard Shortcuts / Phím tắt:** Use **`Space` / `K` / `M` / `C` / `T` / `F` / `←` / `→` / `J` / `L`** for full press-and-glow animations on the matching glass buttons.
 4. **Layout Editor / Sắp xếp bố cục:** Toggle **Arrange layout / Sắp xếp bố cục** in YouTube's **Settings (`⚙️`)** or the popup, then pull any capsule (including Fullscreen **`^` More Videos**) to rearrange.
 5. **Subtitles & Pin / Phụ đề & Ghim thanh:** Resize subtitles inside **`⚙️ → Subtitles/CC`**; click **`📌`** on the bar to pin controls permanently.
-6. **iOS 27 Home Transition / Vuốt về Trang chủ:** Click any Home video to spring-launch; drag the bottom **Home Indicator** pill upward (or press **`Esc` / `Backspace`**) to collapse smoothly back to Home without reloading your feed.
+6. **iOS 27 Home, Mini-Player & Recent Videos / Vuốt về, Mini-Player & Video gần đây:** Click any Home video to launch with Genie Bend; swipe the bottom **Home Indicator** (or press **`Esc` / `Backspace`** or click the **YouTube Logo**) to glide into Mini-Player or back to Home without refreshing; drag & hold the bottom bar (from Watch or Home) to browse, swipe-delete, or resume **Recent Videos** right at their saved timestamps.
 
 ---
 

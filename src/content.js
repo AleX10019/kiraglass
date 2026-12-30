@@ -10552,6 +10552,14 @@
 
     renderFrame(isSyncPrePaint = false) {
       if (this.disposed || !currentSettings.enabled || !this.renderer) return;
+      // Nhường toàn bộ CPU/GPU cho hoạt ảnh chuyển cảnh iOS 27 Home <-> Watch (giữ rAF sống & tự làm mới ngay khi đáp xong!)
+      if (!isSyncPrePaint && document.documentElement.classList.contains('yt-lg-ios-transitioning')) {
+        this.layoutDirty = true;
+        this.cachedSnapshot = null;
+        this.dirtyFrames = Math.max(this.dirtyFrames || 0, 8);
+        this.ensureLoop();
+        return;
+      }
 
       if (!this.playerEl.isConnected || !this.chromeBottom.isConnected) {
         this.dispose();

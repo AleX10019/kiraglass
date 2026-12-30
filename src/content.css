@@ -2725,7 +2725,7 @@ html.yt-lg-ios-enabled #masthead-container::before {
   height: 58px !important;
   background: linear-gradient(
     to bottom,
-    rgba(10, 11, 14, 0.88) 0%,
+    rgba(10, 11, 14, 0.90) 0%,
     rgba(10, 11, 14, 0.56) 62%,
     rgba(10, 11, 14, 0.0) 100%
   ) !important;
@@ -2734,13 +2734,24 @@ html.yt-lg-ios-enabled #masthead-container::before {
   transition: opacity 0.25s ease !important;
 }
 
-html.yt-lg-ios-enabled #chips-wrapper.ytd-feed-filter-chip-bar-renderer {
+/* Khi ở Trang chủ: hợp nhất thành 1 dải gradient mượt liền mạch phủ cả thanh tìm kiếm lẫn hàng chip danh mục (0 vết cắt ngang!) */
+html.yt-lg-ios-enabled.yt-lg-ios-on-home #masthead-container::before {
+  height: 122px !important;
   background: linear-gradient(
     to bottom,
-    rgba(10, 11, 14, 0.74) 0%,
-    rgba(10, 11, 14, 0.36) 72%,
+    rgba(10, 11, 14, 0.92) 0%,
+    rgba(10, 11, 14, 0.78) 46%,
+    rgba(10, 11, 14, 0.42) 76%,
     rgba(10, 11, 14, 0.0) 100%
   ) !important;
+}
+
+html.yt-lg-ios-enabled #chips-wrapper.ytd-feed-filter-chip-bar-renderer {
+  background: transparent !important;
+  background-color: transparent !important;
+  border-top: none !important;
+  border-bottom: none !important;
+  box-shadow: none !important;
 }
 
 /* Giữ nguyên thanh YouTube phía trên (#masthead-container) cố định xuyên suốt lúc mở/vuốt/đóng */
@@ -2752,28 +2763,78 @@ html.yt-lg-ios-home-bg-on #masthead-container {
   z-index: 9060 !important;
 }
 
-/* Giữ thanh điều hướng cạnh trái (mini-guide / guide) cố định đúng vị trí trên Trang chủ */
+/* Thanh điều hướng cạnh trái chạy bằng WWDC Harmonic Spring (100% Non-Linear Interruptible khi spam mở/đóng!) */
 html.yt-lg-ios-home-bg-on ytd-mini-guide-renderer,
 html.yt-lg-ios-home-bg-on tp-yt-app-drawer#guide {
   z-index: 8996 !important;
 }
 
-/* Giữ Trang chủ YouTube ở top: 0 + padding-top: 56px — CHỈ dùng GPU transform (KHÔNG animate filter: blur mỗi frame!) */
+html.yt-lg-ios-guide-keep.yt-lg-ios-guide-full tp-yt-app-drawer#guide {
+  display: block !important;
+  visibility: visible !important;
+  z-index: 8996 !important;
+  pointer-events: none !important;
+}
+
+html.yt-lg-ios-guide-keep.yt-lg-ios-guide-full tp-yt-app-drawer#guide #scrim {
+  display: none !important;
+  opacity: 0 !important;
+}
+
+html.yt-lg-ios-guide-keep.yt-lg-ios-guide-full ytd-mini-guide-renderer {
+  display: none !important;
+}
+
+html.yt-lg-ios-guide-keep.yt-lg-ios-guide-full tp-yt-app-drawer#guide #contentContainer {
+  display: block !important;
+  visibility: visible !important;
+  will-change: transform, opacity !important;
+  transition: none !important;
+}
+
+html.yt-lg-ios-guide-keep.yt-lg-ios-guide-mini ytd-mini-guide-renderer {
+  display: block !important;
+  visibility: visible !important;
+  z-index: 8996 !important;
+  pointer-events: none !important;
+  will-change: transform, opacity !important;
+  transition: none !important;
+}
+
+/* Chế độ spring non-linear khi spam mở/đóng thanh trái trực tiếp trên trang Video bằng nút ≡ */
+html.yt-lg-ios-guide-drawer-spring tp-yt-app-drawer#guide {
+  display: block !important;
+  visibility: visible !important;
+}
+
+html.yt-lg-ios-guide-drawer-spring tp-yt-app-drawer#guide #contentContainer {
+  display: block !important;
+  visibility: visible !important;
+  will-change: transform, opacity !important;
+  transition: none !important;
+}
+
+html.yt-lg-ios-guide-drawer-spring tp-yt-app-drawer#guide #scrim {
+  transition: none !important;
+}
+
+/* Khóa ytd-browse ĐÚNG tọa độ (top/left/width/height) của Trang chủ gốc khi mở/đóng (0px xê dịch dọc 56px hay ngang!) */
 html.yt-lg-ios-home-bg-on ytd-browse[page-subtype="home"] {
   display: block !important;
   visibility: visible !important;
   position: fixed !important;
-  top: 0 !important;
+  top: var(--yt-lg-home-top, 56px) !important;
   left: var(--yt-lg-home-left, 72px) !important;
-  width: calc(100% - var(--yt-lg-home-left, 72px)) !important;
-  height: 100vh !important;
-  padding-top: var(--yt-lg-home-top, 56px) !important;
+  width: var(--yt-lg-home-width, calc(100% - var(--yt-lg-home-left, 72px))) !important;
+  height: calc(100vh - var(--yt-lg-home-top, 56px)) !important;
+  padding-top: 0 !important;
   box-sizing: border-box !important;
   margin: 0 !important;
   overflow: hidden !important;
   z-index: 8990 !important;
   pointer-events: none !important;
   transform-origin: center center !important;
+  backface-visibility: hidden !important;
   contain: layout style paint !important;
   will-change: transform !important;
   background: var(--yt-spec-base-background, #0f0f0f) !important;
@@ -2784,7 +2845,12 @@ html.yt-lg-ios-home-bg-on.yt-lg-ios-closing ytd-browse[page-subtype="home"] {
   pointer-events: auto !important;
 }
 
-/* Lớp phủ tối thuần GPU (chỉ animate opacity 0..1, KHÔNG dùng full-screen backdrop-filter: blur() gây tụt FPS!) */
+/* Giữ thanh chip danh mục bám chuẩn ở mép trên ytd-browse (y = 56px) khi ytd-browse đang có transform scale! */
+html.yt-lg-ios-home-bg-on ytd-browse[page-subtype="home"] #chips-wrapper.ytd-feed-filter-chip-bar-renderer {
+  top: 0 !important;
+}
+
+/* Lớp phủ mờ kính kiểu iOS 27 phía sau Watch & Recent Videos (bán kính blur cố định 20px, CHỈ animate opacity GPU 0..1!) */
 .yt-lg-ios-dim-scrim {
   position: fixed !important;
   top: 0 !important;
@@ -2793,13 +2859,32 @@ html.yt-lg-ios-home-bg-on.yt-lg-ios-closing ytd-browse[page-subtype="home"] {
   height: 100vh !important;
   z-index: 8993 !important;
   pointer-events: none !important;
-  background: rgba(6, 7, 10, 0.72) !important;
+  background: rgba(8, 10, 14, 0.50) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(135%) !important;
+  backdrop-filter: blur(20px) saturate(135%) !important;
   opacity: 0;
   display: none !important;
   will-change: opacity !important;
 }
 
 .yt-lg-ios-dim-scrim.is-active {
+  display: block !important;
+}
+
+/* Lớp hạt 3D chiều sâu có hướng gió theo chiều kéo Recent Videos (nằm ngay trên nền mờ, sau các thẻ video!) */
+.yt-lg-ios-switcher-particles {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  z-index: 8995 !important;
+  pointer-events: none !important;
+  display: none !important;
+  opacity: 0;
+  will-change: opacity !important;
+}
+
+.yt-lg-ios-switcher-particles.is-active {
   display: block !important;
 }
 
@@ -2820,7 +2905,7 @@ html.yt-lg-ios-home-bg-on ytd-video-preview {
   pointer-events: none !important;
 }
 
-/* Trang xem Video (ytd-watch-flexy): contain: layout style paint chống layout thrash khi đang phóng/thu */
+/* Trang xem Video (ytd-watch-flexy): bo góc cố định 40px tự co theo ma trận GPU (0 re-clip mỗi frame!), chỉ mutate transform & opacity */
 html.yt-lg-ios-watch-active ytd-watch-flexy {
   display: block !important;
   visibility: visible !important;
@@ -2835,9 +2920,17 @@ html.yt-lg-ios-watch-active ytd-watch-flexy {
   overflow: hidden !important;
   z-index: 9010 !important;
   background: var(--yt-spec-base-background, #0f0f0f) !important;
+  border-radius: 40px !important;
   transform-origin: center center !important;
+  backface-visibility: hidden !important;
   contain: layout style paint !important;
-  will-change: transform, border-radius, opacity !important;
+  will-change: transform, opacity !important;
+  pointer-events: none !important;
+}
+
+/* Khi mới bấm mở từ Trang chủ: giữ ẩn ytd-watch-flexy phía dưới để Polymer tải xong không gây giật khung hình */
+html.yt-lg-ios-opening-preload ytd-watch-flexy {
+  opacity: 0 !important;
   pointer-events: none !important;
 }
 
@@ -2851,19 +2944,20 @@ html.yt-lg-ios-watch-active ytd-watch-flexy {
   z-index: 9005 !important;
   pointer-events: none !important;
   overflow: hidden !important;
+  border-radius: 42px !important;
   transform-origin: center center !important;
+  backface-visibility: hidden !important;
   opacity: 0;
   display: none !important;
   background: var(--yt-spec-base-background, #0f0f0f) !important;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14) !important;
-  will-change: transform, border-radius, opacity !important;
+  will-change: transform, opacity !important;
 }
 
 .yt-lg-ios-open-frame.is-active {
   display: block !important;
 }
 
-/* Màng thumbnail tỷ lệ 16:9 chuẩn (1600×900) để scale đồng đều 1:1 -> TUYỆT ĐỐI KHÔNG BỊ KÉO GIÃN DỌC! */
+/* Màng thumbnail tỷ lệ 16:9 chuẩn (1600×900) với bo góc cố định 54px tự co theo ma trận GPU -> 0 giật, 0 kéo giãn dọc! */
 .yt-lg-ios-hero-veil {
   position: fixed !important;
   top: 0 !important;
@@ -2873,12 +2967,14 @@ html.yt-lg-ios-watch-active ytd-watch-flexy {
   z-index: 9020 !important;
   pointer-events: none !important;
   overflow: hidden !important;
+  border-radius: 54px !important;
   transform-origin: center center !important;
+  backface-visibility: hidden !important;
   opacity: 0;
   display: none !important;
   background: #0f0f0f !important;
   box-shadow: none !important;
-  will-change: transform, border-radius, opacity !important;
+  will-change: transform, opacity !important;
 }
 
 .yt-lg-ios-hero-veil.is-active {
@@ -2968,4 +3064,278 @@ html.yt-lg-ios-watch-active ytd-watch-flexy {
 .yt-lg-ios-home-indicator:hover:not(.is-dragging) .yt-lg-ios-home-tip {
   opacity: 1 !important;
   transform: translateY(0) scale(1) !important;
+}
+
+/* ============================================================================
+   iOS App Switcher — Recent Videos Deck (chỉ tiêu đề phía trên, không icon!)
+   ============================================================================ */
+.yt-lg-ios-switcher-layer {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 9008 !important;
+  pointer-events: none !important;
+  display: none !important;
+  overflow: hidden !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  touch-action: none !important;
+}
+
+.yt-lg-ios-switcher-layer.is-active {
+  display: block !important;
+}
+
+.yt-lg-ios-switcher-layer.is-interactive {
+  z-index: 9008 !important;
+  pointer-events: auto !important;
+  cursor: grab !important;
+}
+
+.yt-lg-ios-switcher-layer.is-interactive.is-panning {
+  cursor: grabbing !important;
+}
+
+/* Lớp bắt tương tác trong suốt + tiêu đề nổi nằm ngay trên ytd-watch-flexy đang chạy sống trong Recent Videos */
+.yt-lg-ios-live-hit {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  z-index: 9016 !important;
+  transform-origin: center center !important;
+  backface-visibility: hidden !important;
+  will-change: transform, opacity !important;
+  pointer-events: auto !important;
+  cursor: pointer !important;
+  display: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  touch-action: none !important;
+  border-radius: 30px !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16) !important;
+}
+
+.yt-lg-ios-live-hit.is-active {
+  display: block !important;
+}
+
+.yt-lg-ios-live-hit.is-dismissing {
+  pointer-events: none !important;
+}
+
+.yt-lg-ios-live-hit.is-panning {
+  cursor: grabbing !important;
+}
+
+.yt-lg-ios-sw-card-wrap {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  transform-origin: center center !important;
+  backface-visibility: hidden !important;
+  will-change: transform, opacity !important;
+  pointer-events: none !important;
+}
+
+.yt-lg-ios-switcher-layer.is-interactive .yt-lg-ios-sw-card-wrap {
+  pointer-events: auto !important;
+  cursor: pointer !important;
+}
+
+.yt-lg-ios-switcher-layer.is-interactive .yt-lg-ios-sw-card-wrap.is-dismissing {
+  pointer-events: none !important;
+}
+
+/* Tiêu đề video nổi phía trên thẻ (KHÔNG thêm icon, chuẩn tinh gọn kiểu iOS!) */
+.yt-lg-ios-sw-header {
+  position: absolute !important;
+  left: 6px !important;
+  right: 6px !important;
+  bottom: calc(100% + 14px) !important;
+  display: flex !important;
+  align-items: center !important;
+  pointer-events: none !important;
+}
+
+.yt-lg-ios-sw-title {
+  display: block !important;
+  width: 100% !important;
+  font-family: "Roboto", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif !important;
+  font-size: 18px !important;
+  font-weight: 600 !important;
+  line-height: 1.3 !important;
+  letter-spacing: -0.01em !important;
+  color: rgba(255, 255, 255, 0.97) !important;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.76), 0 1px 4px rgba(0, 0, 0, 0.58) !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+/* Khung thẻ video gần đây (mô phỏng khung cửa sổ Watch bo góc iOS lớn sắc nét) */
+.yt-lg-ios-sw-card {
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: 30px !important;
+  overflow: hidden !important;
+  background: #0f0f0f !important;
+  box-shadow:
+    0 28px 72px rgba(0, 0, 0, 0.62),
+    0 8px 24px rgba(0, 0, 0, 0.38),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.17) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  box-sizing: border-box !important;
+}
+
+.yt-lg-ios-sw-thumb-box {
+  position: relative !important;
+  width: 100% !important;
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  background: #050507 !important;
+  overflow: hidden !important;
+}
+
+.yt-lg-ios-sw-thumb-img {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  display: block !important;
+  pointer-events: none !important;
+}
+
+/* Thanh tiến trình đỏ & nhãn mốc thời gian đã lưu của video đó */
+.yt-lg-ios-sw-time-pill {
+  position: absolute !important;
+  right: 16px !important;
+  bottom: 16px !important;
+  padding: 5px 11px !important;
+  border-radius: 999px !important;
+  background: rgba(12, 14, 18, 0.76) !important;
+  border: 1px solid rgba(255, 255, 255, 0.20) !important;
+  color: rgba(255, 255, 255, 0.96) !important;
+  font-family: "Roboto", "Segoe UI", Arial, sans-serif !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  font-variant-numeric: tabular-nums !important;
+  letter-spacing: 0.01em !important;
+  pointer-events: none !important;
+}
+
+.yt-lg-ios-sw-progress-track {
+  position: absolute !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  height: 5px !important;
+  background: rgba(255, 255, 255, 0.24) !important;
+  pointer-events: none !important;
+}
+
+.yt-lg-ios-sw-progress-fill {
+  height: 100% !important;
+  background: linear-gradient(90deg, #ff2a44 0%, #ff4f64 100%) !important;
+  border-radius: 0 2px 2px 0 !important;
+}
+
+/* Phần thông tin Watch tối giản bên dưới thumbnail trong thẻ */
+.yt-lg-ios-sw-body {
+  flex: 0 0 auto !important;
+  padding: 16px 22px 18px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: flex-start !important;
+  gap: 6px !important;
+  background: linear-gradient(180deg, #141518 0%, #0d0e11 100%) !important;
+  box-sizing: border-box !important;
+}
+
+.yt-lg-ios-sw-card-title {
+  font-family: "Roboto", "Segoe UI", Arial, sans-serif !important;
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  line-height: 1.35 !important;
+  color: rgba(255, 255, 255, 0.95) !important;
+  display: -webkit-box !important;
+  -webkit-line-clamp: 2 !important;
+  -webkit-box-orient: vertical !important;
+  overflow: hidden !important;
+}
+
+.yt-lg-ios-sw-card-channel {
+  font-family: "Roboto", "Segoe UI", Arial, sans-serif !important;
+  font-size: 13.5px !important;
+  font-weight: 400 !important;
+  color: rgba(255, 255, 255, 0.58) !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+/* Chỉ ẩn ytd-watch-flexy trong Recent Videos sau khi người dùng đã vuốt lên xoá thẻ video đang xem đó */
+html.yt-lg-ios-switcher-live-dismissed ytd-watch-flexy {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* ============================================================================
+   Khung trống "Mini-Player" hiển thị trên thẻ thumbnail Trang chủ khi video đang chạy ở Miniplayer
+   ============================================================================ */
+.yt-lg-ios-thumb-in-miniplayer {
+  position: relative !important;
+}
+
+.yt-lg-ios-thumb-in-miniplayer > img,
+.yt-lg-ios-thumb-in-miniplayer yt-image,
+.yt-lg-ios-thumb-in-miniplayer #overlays,
+.yt-lg-ios-thumb-in-miniplayer .yt-thumbnail-view-model__image,
+.yt-lg-ios-thumb-in-miniplayer yt-thumbnail-overlay-badge-view-model {
+  opacity: 0 !important;
+  transition: opacity 0.22s ease !important;
+}
+
+.yt-lg-ios-miniplayer-slot {
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 25 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  border-radius: 12px !important;
+  background: rgba(18, 20, 26, 0.86) !important;
+  border: 1.5px dashed rgba(255, 255, 255, 0.22) !important;
+  box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.45) !important;
+  color: rgba(255, 255, 255, 0.86) !important;
+  pointer-events: none !important;
+  box-sizing: border-box !important;
+  animation: ytLgMiniSlotIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+
+@keyframes ytLgMiniSlotIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.yt-lg-ios-miniplayer-slot-icon {
+  width: 28px !important;
+  height: 28px !important;
+  opacity: 0.82 !important;
+  flex-shrink: 0 !important;
+}
+
+.yt-lg-ios-miniplayer-slot-label {
+  font-family: "Roboto", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.03em !important;
+  color: rgba(255, 255, 255, 0.90) !important;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.5) !important;
 }
