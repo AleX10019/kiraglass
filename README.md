@@ -11,7 +11,11 @@ Chrome / Chromium extension (Manifest V3) that brings an **iOS 27-inspired real-
 
 ---
 
-## What's New in v2.7 / Có gì mới ở v2.7
+## What's New in v2.7.1 / Có gì mới ở v2.7.1
+
+- **Fresh-Tab Swipe-Back Hotfix:** Fixed an infinite swipe-home sound loop and blank page when opening a YouTube video directly in a brand-new browser tab and swiping back to Home (restricts top-left YouTube Logo interception to trusted user clicks, switches fresh-tab Home navigation to native `yt-navigate` SPA `FEwhat_to_watch`, and unlocks initial Home feed loading behind Mini-Player on fresh tabs).
+
+### Previous Highlights (v2.7)
 
 - **iOS 27 Recent Videos (App Switcher) + 3D Depth Wind Particles:**
   - Drag up from the bottom **Home Indicator** and pause briefly (`~90ms`) — or drag up directly on the **Home Screen** — to pull in an iOS 27 overlapping **Recent Videos** deck with frosted `20px` Home blur and **3D depth bokeh particles** whose wind smoothly follows your drag, scroll, and card-dismiss gestures.

@@ -1452,11 +1452,11 @@
       const target = e.target;
       if (!target || typeof target.closest !== 'function') return;
 
-      // Nút Logo YouTube ở góc trên-trái:
+      // Nút Logo YouTube ở góc trên-trái (CHỈ chặn click thật từ người dùng e.isTrusted để không bao giờ lặp đệ quy với click nội bộ!):
       // - Đang xem Video / Recent Videos -> quay về Trang chủ kèm animation vuốt về (0 làm mới!)
       // - Đã ở sẵn Trang chủ -> chỉ cuộn êm lên đầu Trang chủ, TUYỆT ĐỐI KHÔNG làm mới đề xuất!
-      const logoBtn = target.closest('ytd-topbar-logo-renderer, a#logo');
-      if (logoBtn && !document.fullscreenElement) {
+      const logoBtn = e.isTrusted ? target.closest('ytd-topbar-logo-renderer, a#logo') : null;
+      if (logoBtn && !document.fullscreenElement && !this.pendingHomeHandoff) {
         if (this.state === 'switcher') {
           e.preventDefault();
           e.stopPropagation();

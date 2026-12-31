@@ -410,6 +410,69 @@
     guardHomeBrowseDataProperty();
   });
 
+  // Điều hướng SPA chuẩn về Trang chủ '/' cho trường hợp tab mở trực tiếp link /watch (chưa từng tải Home DOM)
+  function navigateSpaToHome() {
+    allowHomeRefreshUntil = Date.now() + 8000;
+    blockHomeRefreshUntil = 0;
+
+    let navigated = false;
+    try {
+      const app = document.querySelector('ytd-app');
+      if (app) {
+        const endpoint = {
+          commandMetadata: {
+            webCommandMetadata: {
+              url: '/',
+              webPageType: 'WEB_PAGE_TYPE_BROWSE',
+              rootVe: 3854
+            }
+          },
+          browseEndpoint: {
+            browseId: 'FEwhat_to_watch'
+          }
+        };
+        if (typeof app.fire === 'function') {
+          app.fire('yt-navigate', { endpoint });
+          navigated = true;
+        } else {
+          app.dispatchEvent(new CustomEvent('yt-navigate', {
+            bubbles: true,
+            composed: true,
+            detail: { endpoint }
+          }));
+          navigated = true;
+        }
+      }
+    } catch (_err) {
+      navigated = false;
+    }
+
+    // Dự phòng 1: nếu yt-navigate chưa đổi URL về '/' sau 220ms -> click thẻ <a> ẩn trong ytd-app (KHÔNG bấm a#logo!)
+    window.setTimeout(() => {
+      if (isHomePath()) return;
+      try {
+        const host = document.querySelector('ytd-app') || document.body;
+        if (host) {
+          const a = document.createElement('a');
+          a.href = '/';
+          a.className = 'yt-simple-endpoint';
+          a.style.display = 'none';
+          host.appendChild(a);
+          a.click();
+          a.remove();
+          navigated = true;
+        }
+      } catch (_err) { /* ignore */ }
+
+      // Dự phòng cuối: điều hướng trực tiếp về '/' nếu SPA không phản hồi
+      window.setTimeout(() => {
+        if (!isHomePath()) {
+          window.location.href = '/';
+        }
+      }, 280);
+    }, navigated ? 220 : 40);
+  }
+
   // Lệnh nhảy thẳng về đúng Trang chủ từ bất kỳ độ sâu video đề xuất nào (0% rewind, 0% làm mới Trang chủ!)
   window.addEventListener('yt-lg-ios-go-home', (e) => {
     const detail = (e && e.detail) || {};
@@ -450,31 +513,29 @@
     }
 
     // Chỉ khi tab mở trực tiếp link /watch (chưa từng có Trang chủ trong DOM) mới điều hướng SPA tới Trang chủ
-    allowHomeRefreshUntil = now + 5000;
-    blockHomeRefreshUntil = 0;
-    const homeNav = document.querySelector('ytd-guide-entry-renderer a[href="/"], ytd-mini-guide-entry-renderer a[href="/"], a#logo');
-    if (homeNav) {
-      homeNav.click();
-    } else if (window.history.length > 1) {
-      window.history.back();
-    }
+    navigateSpaToHome();
   });
 
   // Kích hoạt Miniplayer gốc của YouTube khi vuốt về Trang chủ (giữ video phát mượt, KHÔNG làm mới Home & KHÔNG rewind về video trước!)
   window.addEventListener('yt-lg-ios-enter-miniplayer', (e) => {
     const detail = (e && e.detail) || {};
     const now = Date.now();
-    blockHomeRefreshUntil = Math.max(blockHomeRefreshUntil, now + 12000);
-    allowHomeRefreshUntil = 0;
-    guardHomeBrowseDataProperty();
+    const hasHomeCache = hasRenderedHomeBrowse();
     const exactSteps = (lastHomeHistIdx >= 0 && currentHistIdx > lastHomeHistIdx)
       ? (currentHistIdx - lastHomeHistIdx)
       : (Number(detail.fallbackSteps) > 0 ? Number(detail.fallbackSteps) : 0);
 
-    // Kích hoạt autoBackToHomeUntil để nếu đã xem nhiều video đề xuất, popstate sau khi vào Miniplayer sẽ nhảy thẳng về Home!
-    if (exactSteps > 0 || hasRenderedHomeBrowse()) {
+    if (exactSteps > 0 || hasHomeCache) {
+      blockHomeRefreshUntil = Math.max(blockHomeRefreshUntil, now + 12000);
+      allowHomeRefreshUntil = 0;
+      guardHomeBrowseDataProperty();
+      // Kích hoạt autoBackToHomeUntil để nếu đã xem nhiều video đề xuất, popstate sau khi vào Miniplayer sẽ nhảy thẳng về Home!
       autoBackToHomeUntil = now + 2800;
       autoBackHopsRemaining = Math.min(30, Math.max(exactSteps + 4, 16));
+    } else {
+      // Tab mở trực tiếp link /watch (chưa từng tải Trang chủ): mở khoá cho YouTube tải Trang chủ phía sau Miniplayer!
+      allowHomeRefreshUntil = now + 8000;
+      blockHomeRefreshUntil = 0;
     }
 
     let triggered = false;
@@ -506,6 +567,8 @@
         }
       } else if (hasRenderedHomeBrowse() && window.history.length > 1) {
         try { window.history.back(); } catch (_err) { /* ignore */ }
+      } else {
+        navigateSpaToHome();
       }
     }, 160);
   });
